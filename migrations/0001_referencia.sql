@@ -76,16 +76,18 @@ CREATE TABLE ibpt (                                         -- Lei 12.741/2012
 ) WITHOUT ROWID;
 
 CREATE TABLE cclass_trib (                                  -- tabela oficial de classificação tributária IBS/CBS
-    cst             TEXT NOT NULL CHECK (length(cst) = 3),
-    codigo          TEXT NOT NULL CHECK (length(codigo) = 6),
-    descricao       TEXT NOT NULL,
-    tipo_aliquota   TEXT NOT NULL,                         -- padrão, fixa, uniforme setorial, sem alíquota…
-    reducao_ibs     INTEGER NOT NULL DEFAULT 0,            -- pRedIBS, % escala 4
-    reducao_cbs     INTEGER NOT NULL DEFAULT 0,            -- pRedCBS
-    indicadores     TEXT NOT NULL CHECK (json_valid(indicadores)),  -- grupos exigidos: tributação regular, crédito presumido, estorno, monofasia…
-    documentos      TEXT NOT NULL CHECK (json_valid(documentos)),   -- ["nfe","nfce","nfse"]
-    vigencia_inicio TEXT NOT NULL,
-    vigencia_fim    TEXT,
+    cst                TEXT NOT NULL CHECK (length(cst) = 3),
+    codigo             TEXT NOT NULL CHECK (length(codigo) = 6),
+    descricao          TEXT NOT NULL,                      -- 'Nome cClassTrib' (curto, para listas e busca)
+    descricao_completa TEXT NOT NULL,                      -- 'Descrição cClassTrib' (texto legal, com o artigo da LC 214/2025)
+    tipo_aliquota      TEXT NOT NULL CHECK (tipo_aliquota IN (
+                         'padrao', 'fixa', 'sem_aliquota', 'uniforme_setorial', 'uniforme_nacional')),
+    reducao_ibs        INTEGER NOT NULL DEFAULT 0,         -- pRedIBS, % escala 4
+    reducao_cbs        INTEGER NOT NULL DEFAULT 0,         -- pRedCBS
+    indicadores        TEXT NOT NULL CHECK (json_valid(indicadores)),  -- GruposExigidos da Lib: {"tributacao_regular":true,"credito_presumido":false,"estorno_credito":false,"monofasia":false}
+    documentos         TEXT NOT NULL CHECK (json_valid(documentos)),   -- onde vale, de ["nfe","nfce","nfse"]; [] = em nenhum deles
+    vigencia_inicio    TEXT NOT NULL,
+    vigencia_fim       TEXT,
     PRIMARY KEY (codigo, vigencia_inicio)
 );
 CREATE INDEX cclass_trib_cst ON cclass_trib (cst);
@@ -101,10 +103,10 @@ CREATE TABLE aliquotas_ibscbs (
 );
 
 CREATE TABLE servicos_nacionais (                           -- NFS-e: lista nacional de serviços
-    codigo          TEXT PRIMARY KEY,                      -- código de tributação nacional (cTribNac)
+    codigo          TEXT PRIMARY KEY CHECK (length(codigo) = 6),  -- cTribNac: item, subitem e desdobramento ('010101')
     descricao       TEXT NOT NULL,
-    item_lc116      TEXT,
-    nbs             TEXT
+    item_lc116      TEXT,                                  -- subitem da lista da LC 116 ('01.01')
+    nbs             TEXT                                   -- NBS (9 dígitos), quando houver correlação
 );
 
 CREATE TABLE tabelas_versoes (

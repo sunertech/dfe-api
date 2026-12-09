@@ -126,16 +126,18 @@ CREATE TABLE ibpt (                                         -- Lei 12.741/2012
 ) WITHOUT ROWID;
 
 CREATE TABLE cclass_trib (                                  -- tabela oficial de classificação tributária IBS/CBS
-    cst             TEXT NOT NULL CHECK (length(cst) = 3),
-    codigo          TEXT NOT NULL CHECK (length(codigo) = 6),
-    descricao       TEXT NOT NULL,
-    tipo_aliquota   TEXT NOT NULL,                         -- padrão, fixa, uniforme setorial, sem alíquota…
-    reducao_ibs     INTEGER NOT NULL DEFAULT 0,            -- pRedIBS, % escala 4
-    reducao_cbs     INTEGER NOT NULL DEFAULT 0,            -- pRedCBS
-    indicadores     TEXT NOT NULL CHECK (json_valid(indicadores)),  -- grupos exigidos: tributação regular, crédito presumido, estorno, monofasia…
-    documentos      TEXT NOT NULL CHECK (json_valid(documentos)),   -- ["nfe","nfce","nfse"]
-    vigencia_inicio TEXT NOT NULL,
-    vigencia_fim    TEXT,
+    cst                TEXT NOT NULL CHECK (length(cst) = 3),
+    codigo             TEXT NOT NULL CHECK (length(codigo) = 6),
+    descricao          TEXT NOT NULL,                      -- 'Nome cClassTrib' (curto, para listas e busca)
+    descricao_completa TEXT NOT NULL,                      -- 'Descrição cClassTrib' (texto legal, com o artigo da LC 214/2025)
+    tipo_aliquota      TEXT NOT NULL CHECK (tipo_aliquota IN (
+                         'padrao', 'fixa', 'sem_aliquota', 'uniforme_setorial', 'uniforme_nacional')),
+    reducao_ibs        INTEGER NOT NULL DEFAULT 0,         -- pRedIBS, % escala 4
+    reducao_cbs        INTEGER NOT NULL DEFAULT 0,         -- pRedCBS
+    indicadores        TEXT NOT NULL CHECK (json_valid(indicadores)),  -- GruposExigidos da Lib: {"tributacao_regular":true,"credito_presumido":false,"estorno_credito":false,"monofasia":false}
+    documentos         TEXT NOT NULL CHECK (json_valid(documentos)),   -- onde vale, de ["nfe","nfce","nfse"]; [] = em nenhum deles
+    vigencia_inicio    TEXT NOT NULL,
+    vigencia_fim       TEXT,
     PRIMARY KEY (codigo, vigencia_inicio)
 );
 CREATE INDEX cclass_trib_cst ON cclass_trib (cst);
@@ -151,10 +153,10 @@ CREATE TABLE aliquotas_ibscbs (
 );
 
 CREATE TABLE servicos_nacionais (                           -- NFS-e: lista nacional de serviços
-    codigo          TEXT PRIMARY KEY,                      -- código de tributação nacional (cTribNac)
+    codigo          TEXT PRIMARY KEY CHECK (length(codigo) = 6),  -- cTribNac: item, subitem e desdobramento ('010101')
     descricao       TEXT NOT NULL,
-    item_lc116      TEXT,
-    nbs             TEXT
+    item_lc116      TEXT,                                  -- subitem da lista da LC 116 ('01.01')
+    nbs             TEXT                                   -- NBS (9 dígitos), quando houver correlação
 );
 
 CREATE TABLE tabelas_versoes (
@@ -692,7 +694,7 @@ CREATE INDEX alertas_abertos ON alertas (resolvido_em, severidade);
 | `Localidades::pais` | `paises` | `Pais` | |
 | `Webservices::endpoint` | `webservices` (+ `ufs` para resolver o órgão) | `Endpoint{orgao, modelo, ambiente, servico}` | `ConsultaEndpoint` → `UNIQUE` da tabela |
 | `TabelasTributarias::tributos_aproximados` | `ibpt` | `Ibpt{uf, codigo, ex}` | vigência filtrada em memória |
-| `TabelasTributarias::classificacao` | `cclass_trib` | `ClassTrib{cst, codigo}` | vigência pela `data_emissao`, filtrada em memória |
+| `TabelasTributarias::classificacao` | `cclass_trib` | `ClassTrib{cst, codigo}` | vigência pela `data_emissao`, filtrada em memória; `indicadores` → `exige` (mesmos nomes); `documentos` → `modelos` só com `nfe`/`nfce`, lista exata (`[]` = nenhum, A19) |
 | `TabelasTributarias::aliquotas_ibs_cbs` | `aliquotas_ibscbs` | `Aliquotas{municipio}` | prioridade: município > UF > `NULL` (todos), por vigência |
 | *(A12)* validação do NCM | `ncms` | `Ncm{codigo}` | vigência filtrada em memória |
 
@@ -717,9 +719,9 @@ As tabelas abaixo chegam **prontas no banco inicial** (gerado por `dfe-api prepa
 | `ncms` | Siscomex (JSON oficial `Tabela_NCM_Vigente_AAAAMMDD.json`) | a cada resolução Gecex (importação); gera alerta `ncm_invalido` para produtos ativos fora de vigência |
 | `webservices` | Portal Nacional da NF-e / Sefin Nacional | por NT (importação) |
 | `ibpt` | IBPT / De Olho no Imposto (CSV por UF) | semestral (importação) |
-| `cclass_trib` | Tabela oficial cClassTrib (RTC) | por NT (importação) |
+| `cclass_trib` | Planilha oficial cClassTrib (SVRS/Conformidade Fácil) | por NT (importação) |
 | `aliquotas_ibscbs` | LC 214/2025 + resoluções dos entes | anual, com vigência |
-| `servicos_nacionais` | Portal NFS-e Nacional | rara |
+| `servicos_nacionais` | Portal NFS-e Nacional (lista anexa à LC 116, cTribNac) | rara |
 
 Cada importação ou pacote atualiza `tabelas_versoes`, é **transacional** (tudo ou nada; o pacote usa `PRAGMA defer_foreign_keys = ON`) e limpa o cache do `Provedor`.
 

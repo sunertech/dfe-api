@@ -91,8 +91,10 @@ DFe-API/
 │   ├── ncm.json                    # JSON oficial do Siscomex (Tabela_NCM_Vigente_AAAAMMDD.json)
 │   ├── webservices.csv             # sped-nfe (NF-e/NFC-e, QR Code e consulta por UF) + Sefin Nacional
 │   ├── aliquotas_ibscbs.csv        # 2026: CBS 0,9% / IBS 0,1%
+│   ├── cclass_trib.csv             # planilha oficial do cClassTrib (SVRS/Conformidade Fácil)
+│   ├── servicos_nacionais.csv      # cTribNac da NFS-e (lista anexa à LC 116, portal da NFS-e)
 │   ├── ibpt/                       # CSV oficial por UF (De Olho no Imposto)
-│   └── ferramentas/gerar_dados.py  # gera os CSVs a partir das fontes (cClassTrib e serviços nacionais: pendentes)
+│   └── ferramentas/gerar_dados.py  # gera os CSVs a partir das fontes (só biblioteca padrão; --so escolhe as tabelas)
 ├── src/
 │   ├── main.rs                     # CLI (clap): servir | migrar | preparar-banco | atualizar-referencia <arquivo.db>
 │   │                               #      | gerar-token | gerar-chave | importar <tabela> <arquivo> | instalar-servico
@@ -437,3 +439,5 @@ Tomadas. As pendentes estão em [`decisoes-em-aberto.md`](decisoes-em-aberto.md)
 - **A9** Notificações em tempo real via SSE (`GET /v1/notificacoes`).
 - **A17** Compressão **gzip nível 6, sem dicionário**: universal, legível por qualquer sistema direto do banco. O zstd só compensaria com dicionário por emitente (~90% contra ~54%, medição no [`storage.md`](storage.md)), que foi descartado.
 - **A18** URLs de QR Code e de consulta da NFC-e **por UF**: a DFe-Lib pede `UrlQrCode` e `UrlConsultaChave` com `Orgao::Uf(uf)` do emitente, nunca com o autorizador (as UFs atendidas pela SVRS têm URLs próprias). O banco guarda essas URLs com órgão = sigla da UF. Corrigido na Lib (commit `7cb41fa`).
+- **A19** Modelos do cClassTrib **exatos**: `ClassificacaoTributaria::modelos` vazio quer dizer "não vale em NF-e nem NFC-e" (antes era "vale em todos"). Na planilha oficial, 53 dos 142 códigos não valem nesses modelos. O `ProvedorSqlite` converte `cclass_trib.documentos` na lista exata. Corrigido na Lib (commit `ecd835c`).
+- **A20** cClassTrib com **duas descrições**: `descricao` = nome curto da planilha (listas e busca) e `descricao_completa` = texto legal com o artigo da LC 214/2025, como no NCM.

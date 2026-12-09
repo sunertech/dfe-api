@@ -2,7 +2,7 @@
 
 > Complementa a seção 11 de [`plano.md`](plano.md). As decisões seguem a numeração de lá (A1 a A9 já tomadas). Quando uma for decidida, ela vai para "Decisões" no `plano.md` com o mesmo número, o texto dos documentos é ajustado e ela sai daqui.
 >
-> Situação em 09/12/2026, depois de incluir o banco inicial, a tabela NCM, o cache do `Provedor` e o [`storage.md`](storage.md). A17 (compressão) foi decidida: gzip nível 6, sem dicionário. A18 (órgão das URLs da NFC-e) foi resolvida na DFe-Lib.
+> Situação em 09/12/2026, depois de incluir o banco inicial, a tabela NCM, o cache do `Provedor` e o [`storage.md`](storage.md). A17 (compressão) foi decidida: gzip nível 6, sem dicionário. A18 (órgão das URLs da NFC-e) foi resolvida na DFe-Lib. A19 (modelos exatos do cClassTrib) e A20 (descrição curta e completa) foram decididas junto com a importação da planilha oficial.
 
 | # | Assunto | Hoje no plano | Recomendação |
 |---|---|---|---|

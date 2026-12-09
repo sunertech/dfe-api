@@ -181,6 +181,21 @@ async fn demais_tabelas_do_formato_proprio() {
             .unwrap();
     assert_eq!(red_ibs, 600_000); // 60% em escala 4
     assert_eq!(documentos, r#"["nfe","nfce"]"#);
+    // Sem descrição completa, repete a curta; indicadores vazios viram objeto vazio.
+    let (curta, completa, indicadores): (String, String, String) = sqlx::query_as(
+        "SELECT descricao, descricao_completa, indicadores FROM cclass_trib WHERE codigo = '010001'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(completa, curta);
+    assert_eq!(indicadores, "{}");
+    let completa: String =
+        sqlx::query_scalar("SELECT descricao_completa FROM cclass_trib WHERE codigo = '200999'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(completa.ends_with("de 2025."), "{completa}");
 
     let cbs: (i64, Option<i64>, Option<String>) = sqlx::query_as(
         "SELECT aliquota, ente_codigo, vigencia_fim FROM aliquotas_ibscbs WHERE tributo = 'cbs'",
@@ -376,6 +391,90 @@ async fn servico_fora_do_enum_da_lib_e_recusado() {
     assert!(problemas(erro)[0].1.starts_with("servico:"));
 }
 
+/// `tipo_aliquota`, `indicadores` e `documentos` do cClassTrib seguem o que a F2 entrega à Lib
+/// (`GruposExigidos` e os modelos, A19); cada problema aponta a linha.
+#[tokio::test]
+async fn cclass_trib_fora_do_formato_e_recusado() {
+    let (_dir, pool) = banco().await;
+    let cabecalho = "cst,codigo,descricao,descricao_completa,tipo_aliquota,reducao_ibs,\
+                     reducao_cbs,indicadores,documentos,vigencia_inicio,vigencia_fim\n";
+    let linhas = [
+        // 2: tipo de alíquota com o texto da planilha, não normalizado.
+        r#"000,000001,a,,Padrão,0,0,{},[],2026-01-01,"#,
+        // 3: grupo que não existe no GruposExigidos.
+        r#"000,000002,a,,padrao,0,0,"{""gDif"":true}",[],2026-01-01,"#,
+        // 4: indicador 1/0 em vez de booleano.
+        r#"000,000003,a,,padrao,0,0,"{""monofasia"":1}",[],2026-01-01,"#,
+        // 5: documento fora da lista.
+        r#"000,000004,a,,padrao,0,0,{},"[""nfe"",""cte""]",2026-01-01,"#,
+        // 6: documento repetido.
+        r#"000,000005,a,,padrao,0,0,{},"[""nfe"",""nfe""]",2026-01-01,"#,
+        // 7: documentos como objeto.
+        r#"000,000006,a,,padrao,0,0,{},"{""nfe"":true}",2026-01-01,"#,
+        // 8: código com 7 dígitos (como o 5100002 da planilha oficial).
+        r#"510,5100002,a,,padrao,0,0,{},[],2026-01-01,"#,
+    ];
+    let csv = format!("{cabecalho}{}\n", linhas.join("\n"));
+    let erro = referencia::importar(
+        &pool,
+        Tabela::CclassTrib,
+        &[texto("c.csv", &csv)],
+        &Opcoes::default(),
+    )
+    .await
+    .unwrap_err();
+    let p = problemas(erro);
+    for (linha, coluna) in [
+        (2, "tipo_aliquota"),
+        (3, "indicadores"),
+        (4, "indicadores"),
+        (5, "documentos"),
+        (6, "documentos"),
+        (7, "documentos"),
+        (8, "codigo"),
+    ] {
+        let local = format!("c.csv:{linha}");
+        assert!(
+            p.iter()
+                .any(|(l, m)| *l == local && m.starts_with(&format!("{coluna}:"))),
+            "{local} {coluna}: {p:?}"
+        );
+    }
+    assert_eq!(p.len(), 7, "{p:?}");
+    assert_eq!(contar(&pool, "cclass_trib").await, 0);
+}
+
+#[tokio::test]
+async fn servico_nacional_fora_do_formato_e_recusado() {
+    let (_dir, pool) = banco().await;
+    let csv = "codigo,descricao,item_lc116,nbs\n\
+               1.01,Código no formato da LC 116,01.01,\n\
+               010101,Subitem sem zero,1.01,\n\
+               010102,NBS curta,01.01,12345\n\
+               010103,Correto,01.01,101011000\n";
+    let erro = referencia::importar(
+        &pool,
+        Tabela::ServicosNacionais,
+        &[texto("s.csv", csv)],
+        &Opcoes::default(),
+    )
+    .await
+    .unwrap_err();
+    let p = problemas(erro);
+    let esperado = [
+        ("s.csv:2", "codigo:"),
+        ("s.csv:3", "item_lc116:"),
+        ("s.csv:4", "nbs:"),
+    ];
+    for (local, coluna) in esperado {
+        assert!(
+            p.iter().any(|(l, m)| l == local && m.starts_with(coluna)),
+            "{local} {coluna}: {p:?}"
+        );
+    }
+    assert_eq!(p.len(), esperado.len(), "{p:?}");
+}
+
 async fn emitente_em_sao_paulo(pool: &SqlitePool) {
     sqlx::query(
         "INSERT INTO emitentes (documento, razao_social, ie, regime, logradouro, numero, bairro,
@@ -473,6 +572,8 @@ async fn dados_reais_do_repositorio() {
         (Tabela::Ncms, "ncm.json", 10516),
         (Tabela::Webservices, "webservices.csv", 419),
         (Tabela::AliquotasIbscbs, "aliquotas_ibscbs.csv", 3),
+        (Tabela::CclassTrib, "cclass_trib.csv", 142),
+        (Tabela::ServicosNacionais, "servicos_nacionais.csv", 335),
     ];
     for (tabela, nome, esperado) in casos {
         let r = importar(&pool, tabela, &[arquivo(&dados.join(nome))]).await;

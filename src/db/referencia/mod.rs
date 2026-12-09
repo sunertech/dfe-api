@@ -132,6 +132,7 @@ impl Tabela {
                 "cst",
                 "codigo",
                 "descricao",
+                "descricao_completa",
                 "tipo_aliquota",
                 "reducao_ibs",
                 "reducao_cbs",

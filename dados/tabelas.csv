@@ -7,3 +7,5 @@ ncms,ncm.json,,
 webservices,webservices.csv,2026-12-08,sped-nfe (storage) + Sefin Nacional
 ibpt,ibpt,,
 aliquotas_ibscbs,aliquotas_ibscbs.csv,2026,LC 214/2025 (ano-teste: CBS 0.9% e IBS UF 0.1%)
+cclass_trib,cclass_trib.csv,2025-10-03,SVRS Conformidade Fácil (CST_cClassTrib_2025-10-03_Public_verde.xlsx)
+servicos_nacionais,servicos_nacionais.csv,,Portal NFS-e (Lista de Serviços Anexa à LC 116)

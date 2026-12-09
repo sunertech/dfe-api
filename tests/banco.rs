@@ -180,12 +180,20 @@ async fn chaves_estrangeiras_e_checks_valem() {
     assert!(ncm.unwrap_err().to_string().contains("CHECK"));
     // JSON inválido.
     let json = sqlx::query(
-        "INSERT INTO cclass_trib (cst, codigo, descricao, tipo_aliquota, indicadores, documentos, vigencia_inicio)
-         VALUES ('000', '000001', 'x', 'padrao', '{nao e json', '[]', '2026-01-01')",
+        "INSERT INTO cclass_trib (cst, codigo, descricao, descricao_completa, tipo_aliquota, indicadores, documentos, vigencia_inicio)
+         VALUES ('000', '000001', 'x', 'x', 'padrao', '{nao e json', '[]', '2026-01-01')",
     )
     .execute(&pool)
     .await;
     assert!(json.unwrap_err().to_string().contains("CHECK"));
+    // Tipo de alíquota fora da lista.
+    let tipo = sqlx::query(
+        "INSERT INTO cclass_trib (cst, codigo, descricao, descricao_completa, tipo_aliquota, indicadores, documentos, vigencia_inicio)
+         VALUES ('000', '000001', 'x', 'x', 'Padrão', '{}', '[]', '2026-01-01')",
+    )
+    .execute(&pool)
+    .await;
+    assert!(tipo.unwrap_err().to_string().contains("CHECK"));
     // Serviço de webservice fora do enum da Lib.
     let servico = sqlx::query(
         "INSERT INTO webservices (orgao, modelo, ambiente, servico, versao, url)

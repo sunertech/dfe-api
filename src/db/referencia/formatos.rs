@@ -31,6 +31,26 @@ pub const SERVICOS: [&str; 17] = [
     "nfse_parametros_municipais",
 ];
 
+/// Valores de `cclass_trib.tipo_aliquota` (coluna "Tipo de Alíquota" da tabela oficial).
+pub const TIPOS_ALIQUOTA: [&str; 5] = [
+    "padrao",
+    "fixa",
+    "sem_aliquota",
+    "uniforme_setorial",
+    "uniforme_nacional",
+];
+
+/// Chaves de `cclass_trib.indicadores`: os campos do `GruposExigidos` da Lib.
+pub const GRUPOS_EXIGIDOS: [&str; 4] = [
+    "tributacao_regular",
+    "credito_presumido",
+    "estorno_credito",
+    "monofasia",
+];
+
+/// Valores de `cclass_trib.documentos`.
+pub const DOCUMENTOS: [&str; 3] = ["nfe", "nfce", "nfse"];
+
 pub(super) fn ler(
     tabela: Tabela,
     arquivos: &[Arquivo],
@@ -95,6 +115,7 @@ fn obrigatorias(tabela: Tabela) -> &'static [&'static str] {
             "cst",
             "codigo",
             "descricao",
+            "descricao_completa",
             "tipo_aliquota",
             "reducao_ibs",
             "reducao_cbs",
@@ -264,15 +285,22 @@ impl Leitor {
             Tabela::CclassTrib => {
                 let cst = self.digitos(l, "cst", 3);
                 let codigo = self.digitos(l, "codigo", 6);
+                let descricao = self.obrigatorio(l, "descricao");
+                // Sem o texto legal, a descrição completa repete a curta.
+                let completa = match l.campo("descricao_completa") {
+                    "" => descricao.clone(),
+                    v => Valor::Texto(v.to_string()),
+                };
                 vec![
                     cst,
                     codigo,
-                    self.obrigatorio(l, "descricao"),
-                    self.obrigatorio(l, "tipo_aliquota"),
+                    descricao,
+                    completa,
+                    self.lista(l, "tipo_aliquota", &TIPOS_ALIQUOTA),
                     self.percentual_ou_zero(l, "reducao_ibs"),
                     self.percentual_ou_zero(l, "reducao_cbs"),
-                    self.json(l, "indicadores", "{}"),
-                    self.json(l, "documentos", "[]"),
+                    self.indicadores(l),
+                    self.documentos(l),
                     self.data(l, "vigencia_inicio", true),
                     self.data(l, "vigencia_fim", false),
                 ]
@@ -305,12 +333,31 @@ impl Leitor {
                     self.data(l, "vigencia_fim", false),
                 ]
             }
-            Tabela::ServicosNacionais => vec![
-                self.obrigatorio(l, "codigo"),
-                self.obrigatorio(l, "descricao"),
-                opcional(self.texto(l, "item_lc116")),
-                opcional(self.texto(l, "nbs")),
-            ],
+            Tabela::ServicosNacionais => {
+                let codigo = self.digitos(l, "codigo", 6);
+                let item = self.texto(l, "item_lc116");
+                let b = item.as_bytes();
+                if !item.is_empty()
+                    && !(b.len() == 5
+                        && b[2] == b'.'
+                        && b[..2].iter().chain(&b[3..]).all(u8::is_ascii_digit))
+                {
+                    self.problema(
+                        l.local(),
+                        format!("item_lc116: '{item}' não é um subitem NN.NN"),
+                    );
+                }
+                let nbs = self.texto(l, "nbs");
+                if !nbs.is_empty() && !(nbs.len() == 9 && nbs.bytes().all(|c| c.is_ascii_digit())) {
+                    self.problema(l.local(), format!("nbs: '{nbs}' precisa de 9 dígitos"));
+                }
+                vec![
+                    codigo,
+                    self.obrigatorio(l, "descricao"),
+                    opcional(item),
+                    opcional(nbs),
+                ]
+            }
             Tabela::Ncms | Tabela::Ibpt => unreachable!("formato próprio"),
         };
         (self.problemas.len() == n).then_some(valores)
@@ -321,7 +368,7 @@ impl Leitor {
         let indices: &[usize] = match tabela {
             Tabela::Ufs | Tabela::Municipios | Tabela::Paises | Tabela::Cfops => &[0],
             Tabela::Webservices => &[0, 1, 2, 3],
-            Tabela::CclassTrib => &[1, 8],
+            Tabela::CclassTrib => &[1, 9],
             Tabela::AliquotasIbscbs => &[0, 1, 3],
             Tabela::ServicosNacionais => &[0],
             Tabela::Ncms | Tabela::Ibpt => return,
@@ -435,13 +482,66 @@ impl Leitor {
         }
     }
 
-    fn json(&mut self, l: &Linha<'_>, coluna: &str, vazio: &str) -> Valor {
-        let v = l.campo(coluna);
-        let v = if v.is_empty() { vazio } else { v };
-        match serde_json::from_str::<serde_json::Value>(v) {
-            Ok(_) => Valor::Texto(v.to_string()),
-            Err(e) => {
-                self.problema(l.local(), format!("{coluna}: JSON inválido ({e})"));
+    /// Objeto JSON com os grupos exigidos (chaves de [`GRUPOS_EXIGIDOS`], valores booleanos);
+    /// vazio = nenhum grupo exigido.
+    fn indicadores(&mut self, l: &Linha<'_>) -> Valor {
+        let v = match l.campo("indicadores") {
+            "" => "{}",
+            v => v,
+        };
+        let erro = match serde_json::from_str::<serde_json::Value>(v) {
+            Err(e) => Some(format!("JSON inválido ({e})")),
+            Ok(serde_json::Value::Object(mapa)) => mapa
+                .iter()
+                .find(|(chave, valor)| {
+                    !GRUPOS_EXIGIDOS.contains(&chave.as_str()) || !valor.is_boolean()
+                })
+                .map(|(chave, _)| {
+                    format!(
+                        "'{chave}' precisa ser um de {} com valor true/false",
+                        GRUPOS_EXIGIDOS.join(", ")
+                    )
+                }),
+            Ok(_) => Some("precisa ser um objeto JSON".into()),
+        };
+        self.json_validado(l, "indicadores", v, erro)
+    }
+
+    /// Lista JSON dos documentos em que o cClassTrib vale (de [`DOCUMENTOS`], sem repetir);
+    /// vazio = nenhum.
+    fn documentos(&mut self, l: &Linha<'_>) -> Valor {
+        let v = match l.campo("documentos") {
+            "" => "[]",
+            v => v,
+        };
+        let erro = match serde_json::from_str::<serde_json::Value>(v) {
+            Err(e) => Some(format!("JSON inválido ({e})")),
+            Ok(serde_json::Value::Array(itens)) => {
+                let mut vistos = HashSet::new();
+                itens
+                    .iter()
+                    .find(|i| {
+                        !i.as_str()
+                            .is_some_and(|d| DOCUMENTOS.contains(&d) && vistos.insert(d))
+                    })
+                    .map(|i| format!("{i} repetido ou fora de {}", DOCUMENTOS.join(", ")))
+            }
+            Ok(_) => Some("precisa ser uma lista JSON".into()),
+        };
+        self.json_validado(l, "documentos", v, erro)
+    }
+
+    fn json_validado(
+        &mut self,
+        l: &Linha<'_>,
+        coluna: &str,
+        v: &str,
+        erro: Option<String>,
+    ) -> Valor {
+        match erro {
+            None => Valor::Texto(v.to_string()),
+            Some(e) => {
+                self.problema(l.local(), format!("{coluna}: {e}"));
                 Valor::Nulo
             }
         }

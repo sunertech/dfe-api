@@ -1,3 +1,4 @@
-cst,codigo,descricao,tipo_aliquota,reducao_ibs,reducao_cbs,indicadores,documentos,vigencia_inicio,vigencia_fim
-000,000001,Situações tributadas integralmente pelo IBS e CBS,padrao,0,0,"{""tributacao_regular"":false}","[]",2026-01-01,
-200,200999,Registro fictício de teste com redução,reducao,60,60,{},"[""nfe"",""nfce""]",2026-01-01,2026-12-31
+cst,codigo,descricao,descricao_completa,tipo_aliquota,reducao_ibs,reducao_cbs,indicadores,documentos,vigencia_inicio,vigencia_fim
+000,000001,Situações tributadas integralmente pelo IBS e CBS,,padrao,0,0,"{""tributacao_regular"":false}","[""nfe"",""nfce"",""nfse""]",2026-01-01,
+200,200999,Registro fictício de teste com redução,"Registro fictício de teste com redução, observado o art. 999 da Lei Complementar nº 214, de 2025.",padrao,60,60,{},"[""nfe"",""nfce""]",2026-01-01,2026-12-31
+010,010001,Registro fictício só de NFS-e,,uniforme_setorial,0,0,,"[""nfse""]",2026-01-01,
