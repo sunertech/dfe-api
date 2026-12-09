@@ -1,0 +1,79 @@
+//! Rotas `/v1` e middlewares (plano §5, endpoints §1).
+//!
+//! Ordem, de fora para dentro: trace → CORS → `Host` → limite de corpo → timeout → token →
+//! rota. Só `GET /v1/saude` dispensa o token; rota desconhecida sem token dá `401` (não revela
+//! quais rotas existem).
+
+pub mod sistema;
+
+use std::time::Duration;
+
+use axum::Router;
+use axum::extract::DefaultBodyLimit;
+use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
+use axum::middleware::from_fn_with_state;
+use axum::routing::get;
+use tower_http::cors::{AllowOrigin, CorsLayer};
+use tower_http::timeout::TimeoutLayer;
+use tower_http::trace::TraceLayer;
+
+use crate::erro::ErroApi;
+use crate::estado::AppState;
+use crate::seguranca::{host, token};
+
+/// Tempo máximo de uma requisição.
+pub const TIMEOUT_REQUISICAO: Duration = Duration::from_secs(60);
+
+/// Monta o roteador com todos os middlewares.
+pub fn router(estado: AppState) -> Router {
+    let publicas = Router::new().route("/v1/saude", get(sistema::saude));
+    let protegidas = Router::new()
+        .route("/v1/sistema", get(sistema::sistema))
+        .fallback(nao_encontrado)
+        .layer(from_fn_with_state(estado.clone(), token::exigir_token));
+
+    let mut app = publicas
+        .merge(protegidas)
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            TIMEOUT_REQUISICAO,
+        ))
+        .layer(DefaultBodyLimit::max(estado.config.limite_corpo_kb * 1024))
+        .layer(from_fn_with_state(estado.clone(), host::validar_host));
+    if let Some(cors) = cors(&estado.config.cors_origens) {
+        app = app.layer(cors);
+    }
+    app.layer(TraceLayer::new_for_http()).with_state(estado)
+}
+
+/// CORS só com as origens listadas; `None` quando desligado.
+fn cors(origens: &[String]) -> Option<CorsLayer> {
+    let origens: Vec<HeaderValue> = origens
+        .iter()
+        .filter_map(|o| HeaderValue::from_str(o).ok())
+        .collect();
+    if origens.is_empty() {
+        return None;
+    }
+    Some(
+        CorsLayer::new()
+            .allow_origin(AllowOrigin::list(origens))
+            .allow_methods([
+                Method::GET,
+                Method::POST,
+                Method::PUT,
+                Method::PATCH,
+                Method::DELETE,
+            ])
+            .allow_headers([
+                header::AUTHORIZATION,
+                header::CONTENT_TYPE,
+                HeaderName::from_static("idempotency-key"),
+            ])
+            .max_age(Duration::from_secs(600)),
+    )
+}
+
+async fn nao_encontrado() -> ErroApi {
+    ErroApi::NaoEncontrado("rota inexistente".into())
+}

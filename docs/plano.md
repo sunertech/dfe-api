@@ -50,7 +50,7 @@ Binário `dfe-api`, acompanhado do **banco inicial** (§7.10), rodando em `127.0
 | Banco | `sqlx` (sqlite, migrate, macros), modo WAL |
 | Cache | `moka` (`future::Cache`, limite em bytes) para o `Provedor` |
 | Compressão | `flate2` (gzip nível 6, Rust puro) para XMLs e comunicações (A17) |
-| Config | `dotenvy` |
+| Config e CLI | `dotenvy`, `clap` |
 | Serialização | `serde`, `serde_json`, `rust_decimal` (valores como **string** no JSON) |
 | Logs | `tracing`, `tracing-subscriber`, `tracing-appender` (rotação diária em `storage/logs`) |
 | Segurança | `subtle` (comparação em tempo constante), `aes-gcm` (segredos em repouso), `rand` |
@@ -93,15 +93,17 @@ DFe-API/
 │   ├── servicos_nacionais.csv      # lista nacional de serviços (NFS-e)
 │   └── ibpt/                       # CSV oficial por UF (De Olho no Imposto)
 ├── src/
-│   ├── main.rs                     # CLI: servir | migrar | preparar-banco | atualizar-referencia <arquivo.db>
+│   ├── main.rs                     # CLI (clap): servir | migrar | preparar-banco | atualizar-referencia <arquivo.db>
 │   │                               #      | gerar-token | gerar-chave | importar <tabela> <arquivo> | instalar-servico
+│   ├── lib.rs                      # módulos da aplicação (os testes de integração usam a biblioteca)
 │   ├── config.rs                   # lê e valida o .env
+│   ├── logs.rs                     # console + arquivo diário em DFE_LOGS (mantém 90 dias)
 │   ├── estado.rs                   # AppState: pool, Contexto da Lib por emitente, canais dos workers, canal SSE
 │   ├── erro.rs                     # ErroApi → application/problem+json
 │   ├── seguranca/
 │   │   ├── mod.rs
 │   │   ├── token.rs                # middleware Authorization: Bearer
-│   │   ├── host.rs                 # valida o Host (anti DNS-rebinding)
+│   │   ├── host.rs                 # valida o Host (anti DNS-rebinding; mais de um Host → 403)
 │   │   └── cripto.rs               # AES-256-GCM para certificado, senha, CSC, CSRT
 │   ├── db/
 │   │   ├── mod.rs                  # pool, PRAGMAs, migrações

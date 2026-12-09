@@ -2,4 +2,8 @@
 //! (ver `docs/plano.md`).
 
 pub mod config;
+pub mod erro;
+pub mod estado;
+pub mod logs;
+pub mod rotas;
 pub mod seguranca;
