@@ -10,7 +10,7 @@ pub mod sincronizador;
 use std::future::Future;
 use std::time::Duration;
 
-use tokio::sync::{Notify, watch};
+use tokio::sync::Notify;
 use tokio::task::JoinSet;
 
 use crate::db::repositorio::notas::{self, Mudanca, Situacao, TipoEmissao};
@@ -18,102 +18,77 @@ use crate::db::repositorio::tarefas;
 use crate::dominio::configuracoes::Configuracoes;
 use crate::dominio::reconciliacao;
 use crate::erro::ErroApi;
-use crate::estado::AppState;
+use crate::estado::{AppState, Sinais};
 
 /// Workers em execução.
 #[derive(Debug)]
-pub struct Workers {
-    parar: watch::Sender<bool>,
-    lacos: JoinSet<()>,
-}
+pub struct Workers(JoinSet<()>);
 
 /// Inicia os workers.
 pub fn iniciar(estado: &AppState) -> Workers {
-    let (parar, parada) = watch::channel(false);
+    let segundos = Duration::from_secs;
     let mut lacos = JoinSet::new();
-    let e = estado.clone();
     lacos.spawn(laco(
         estado.clone(),
-        parada.clone(),
         "sincronizador",
-        |c| Duration::from_secs(c.intervalo_sincronizacao_s),
-        |e| &e.sinais.sincronizador,
-        move || {
-            let e = e.clone();
-            async move { sincronizador::ciclo(&e).await.map(|_| ()) }
-        },
+        move |c| segundos(c.intervalo_sincronizacao_s),
+        |s| &s.sincronizador,
+        |e| async move { sincronizador::ciclo(&e).await.map(drop) },
     ));
-    let e = estado.clone();
     lacos.spawn(laco(
         estado.clone(),
-        parada.clone(),
         "reconciliador",
-        |c| Duration::from_secs(c.intervalo_reconciliacao_s),
-        |e| &e.sinais.reconciliador,
-        move || {
-            let e = e.clone();
-            async move { reconciliacao::agendar(&e).await }
-        },
+        move |c| segundos(c.intervalo_reconciliacao_s),
+        |s| &s.reconciliador,
+        |e| async move { reconciliacao::agendar(&e).await },
     ));
-    let e = estado.clone();
     lacos.spawn(laco(
         estado.clone(),
-        parada.clone(),
         "fila",
-        |_| Duration::from_secs(1),
-        |e| &e.sinais.fila,
-        move || {
-            let e = e.clone();
-            async move { fila::ciclo(&e).await.map(|_| ()) }
-        },
+        move |_| segundos(1),
+        |s| &s.fila,
+        |e| async move { fila::ciclo(&e).await.map(drop) },
     ));
-    let e = estado.clone();
     lacos.spawn(laco(
         estado.clone(),
-        parada,
         "monitor_sefaz",
-        |c| Duration::from_secs(c.intervalo_monitor_contingencia_s),
-        |e| &e.sinais.monitor,
-        move || {
-            let e = e.clone();
-            async move { monitor_sefaz::ciclo(&e).await }
-        },
+        move |c| segundos(c.intervalo_monitor_contingencia_s),
+        |s| &s.monitor,
+        |e| async move { monitor_sefaz::ciclo(&e).await },
     ));
-    Workers { parar, lacos }
+    Workers(lacos)
 }
 
 impl Workers {
-    /// Para os workers, esperando cada um terminar o que está fazendo.
-    pub async fn parar(mut self) {
-        let _ = self.parar.send(true);
-        while self.lacos.join_next().await.is_some() {}
+    /// Espera cada um terminar o que está fazendo, depois de [`parar`].
+    ///
+    /// [`parar`]: crate::estado::Estado::parar
+    pub async fn terminar(mut self) {
+        while self.0.join_next().await.is_some() {}
     }
 }
 
-/// Repete o ciclo até a parada.
+/// Repete o ciclo até o servidor parar.
 async fn laco<F, Fut>(
     estado: AppState,
-    mut parada: watch::Receiver<bool>,
     nome: &'static str,
-    intervalo: fn(&Configuracoes) -> Duration,
-    sinal: fn(&AppState) -> &Notify,
+    intervalo: impl Fn(&Configuracoes) -> Duration,
+    sinal: impl Fn(&Sinais) -> &Notify,
     ciclo: F,
 ) where
-    F: Fn() -> Fut + Send,
-    Fut: Future<Output = Result<(), ErroApi>> + Send,
+    F: Fn(AppState) -> Fut,
+    Fut: Future<Output = Result<(), ErroApi>>,
 {
-    loop {
-        if let Err(erro) = ciclo().await {
+    let mut parada = estado.parada();
+    while !*parada.borrow_and_update() {
+        if let Err(erro) = ciclo(estado.clone()).await {
             tracing::error!(worker = nome, %erro, "ciclo interrompido");
         }
         let espera = intervalo(&estado.configuracoes());
         tokio::select! {
-            _ = parada.changed() => break,
-            () = sinal(&estado).notified() => {}
+            _ = parada.changed() => {}
+            () = sinal(&estado.sinais).notified() => {}
             () = tokio::time::sleep(espera) => {}
-        }
-        if *parada.borrow() {
-            break;
         }
     }
 }

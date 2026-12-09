@@ -7,6 +7,7 @@ use dfe::operacao::Contexto;
 
 use super::contexto::{self, NOTA};
 use super::montagem;
+use super::notificacoes;
 use crate::db::repositorio::cadastro::{Registro, buscar};
 use crate::db::repositorio::emitentes::Emitente;
 use crate::db::repositorio::eventos::{self, EventoFiscal, Resultado, SituacaoEvento};
@@ -173,5 +174,8 @@ async fn registrar(
         notas::transicionar(&mut tx, nota.id, &[Situacao::Autorizada], &m).await?;
     }
     tx.commit().await?;
+    if para.is_some() {
+        notificacoes::nota(estado, nota.id).await;
+    }
     Ok(())
 }

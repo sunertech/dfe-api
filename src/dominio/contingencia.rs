@@ -143,6 +143,8 @@ async fn aberta(estado: &Estado, c: &Contingencia) -> Result<(), ErroApi> {
         motivo = %c.motivo,
         "contingência aberta"
     );
+    estado.notificacoes.publicar("contingencia.aberta", c);
+    estado.sinais.monitor.notify_one();
     let emitente: Registro<Emitente> = buscar(&estado.pool, c.emitente_id).await?;
     // Só contam as respostas boas depois da entrada.
     sqlx::query(
@@ -168,6 +170,7 @@ pub async fn encerrar(estado: &Estado, id: i64) -> Result<Contingencia, ErroApi>
         modelo = %c.modelo,
         "contingência encerrada"
     );
+    estado.notificacoes.publicar("contingencia.encerrada", &c);
     estado.sinais.sincronizador.notify_one();
     Ok(c)
 }

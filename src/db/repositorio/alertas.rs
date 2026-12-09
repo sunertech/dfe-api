@@ -1,10 +1,12 @@
 //! Alertas: o que precisa da atenção de alguém.
 
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, SqlitePool};
+use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool};
 
+use super::cadastro::{inexistente, paginar};
 use crate::db::tipos::enum_texto;
 use crate::erro::ErroApi;
+use crate::rotas::extrair::{Lista, Paginacao};
 use crate::tempo::Instante;
 
 enum_texto! {
@@ -92,6 +94,54 @@ pub async fn abrir(pool: &SqlitePool, novo: &NovoAlerta) -> Result<Option<Alerta
     tx.commit().await?;
     let igual = aberto.is_some_and(|(_, s)| s == novo.severidade);
     Ok((!igual).then_some(alerta))
+}
+
+/// Filtro da lista.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct FiltroAlertas {
+    /// Os resolvidos (`true`) ou os abertos (`false`, o padrão).
+    #[serde(default)]
+    pub resolvidos: bool,
+    /// Gravidade.
+    pub severidade: Option<Severidade>,
+    /// Tipo.
+    pub tipo: Option<String>,
+}
+
+/// Alertas, do mais novo para o mais antigo.
+pub async fn listar(
+    pool: &SqlitePool,
+    pagina: Paginacao,
+    f: &FiltroAlertas,
+) -> Result<Lista<Alerta>, ErroApi> {
+    let montar = |q: &mut QueryBuilder<Sqlite>| {
+        q.push(" FROM alertas WHERE resolvido_em ");
+        q.push(if f.resolvidos {
+            "IS NOT NULL"
+        } else {
+            "IS NULL"
+        });
+        if let Some(s) = f.severidade {
+            q.push(" AND severidade = ").push_bind(s);
+        }
+        if let Some(t) = &f.tipo {
+            q.push(" AND tipo = ").push_bind(t.clone());
+        }
+    };
+    paginar(pool, pagina, COLUNAS, "id DESC", montar).await
+}
+
+/// Resolve um alerta (o já resolvido fica como está).
+pub async fn resolver(pool: &SqlitePool, id: i64) -> Result<Alerta, ErroApi> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "UPDATE alertas SET resolvido_em = coalesce(resolvido_em, ?) WHERE id = ?
+         RETURNING {COLUNAS}"
+    )))
+    .bind(Instante::agora())
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| inexistente("alerta", id))
 }
 
 /// Resolve os alertas abertos do tipo (de uma nota ou os gerais).

@@ -10,7 +10,7 @@ use serde::Serialize;
 use super::contexto::{self, NOTA};
 use super::emissao::{self, Envio};
 use super::eventos::{self, VERSAO_APLICATIVO};
-use super::{alertas, inutilizacao};
+use super::{alertas, inutilizacao, notificacoes};
 use crate::db::repositorio::alertas::{self as tabela_alertas, Severidade};
 use crate::db::repositorio::eventos::SituacaoEvento;
 use crate::db::repositorio::inutilizacoes::{self, SituacaoInutilizacao};
@@ -222,6 +222,7 @@ async fn aplicar(
     tx.commit().await?;
     tabela_alertas::resolver_tipo(&estado.pool, ALERTA_INCERTA, Some(nota.id)).await?;
     if mudou {
+        notificacoes::nota(estado, nota.id).await;
         estado.sinais.reconciliador.notify_one();
     }
     Ok(mudou)

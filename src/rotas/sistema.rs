@@ -4,14 +4,18 @@ use axum::Json;
 use axum::extract::State;
 use serde::Serialize;
 use serde_json::{Value, json};
+use sqlx::FromRow;
 
 use super::extrair::Corpo;
 use crate::db;
 use crate::db::inicial::CHAVE_BANCO_INICIAL;
+use crate::db::repositorio::contingencias::{self, Contingencia};
+use crate::db::tipos::Ambiente;
 use crate::dominio::configuracoes;
 use crate::erro::ErroApi;
 use crate::estado::AppState;
 use crate::provedor::Estatisticas;
+use crate::tempo::Instante;
 
 /// `GET /v1/saude`: só liveness, sem dados (decisão A5).
 pub async fn saude() -> Json<Value> {
@@ -33,6 +37,27 @@ pub struct Sistema {
     pub banco: Banco,
     /// Cache do Provedor.
     pub cache: Estatisticas,
+    /// Emitentes ativos.
+    pub emitentes: Vec<EmitenteResumo>,
+    /// Contingências abertas.
+    pub contingencias_abertas: Vec<Contingencia>,
+    /// Alertas por resolver.
+    pub alertas_abertos: i64,
+    /// Notas que ainda dependem da SEFAZ.
+    pub notas_pendentes: i64,
+}
+
+/// Emitente em `GET /v1/sistema`.
+#[derive(Debug, Serialize, FromRow)]
+pub struct EmitenteResumo {
+    /// Id.
+    pub id: i64,
+    /// Razão social.
+    pub razao_social: String,
+    /// Ambiente.
+    pub ambiente: Ambiente,
+    /// Validade do certificado ativo (`null` sem certificado).
+    pub certificado_valido_ate: Option<Instante>,
 }
 
 /// Situação do banco em `GET /v1/sistema`.
@@ -55,6 +80,23 @@ pub async fn sistema(State(estado): State<AppState>) -> Result<Json<Sistema>, Er
             .fetch_optional(&estado.pool)
             .await
             .map_err(|e| interno(&e))?;
+    let emitentes = sqlx::query_as(
+        "SELECT e.id, e.razao_social, e.ambiente, c.valido_ate AS certificado_valido_ate
+         FROM emitentes e LEFT JOIN certificados c ON c.emitente_id = e.id AND c.ativo = 1
+         WHERE e.ativo = 1 ORDER BY e.id",
+    )
+    .fetch_all(&estado.pool)
+    .await?;
+    let alertas_abertos =
+        sqlx::query_scalar("SELECT COUNT(*) FROM alertas WHERE resolvido_em IS NULL")
+            .fetch_one(&estado.pool)
+            .await?;
+    let notas_pendentes = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM notas WHERE situacao IN
+             ('criada', 'assinada', 'transmitindo', 'contingencia', 'incerta')",
+    )
+    .fetch_one(&estado.pool)
+    .await?;
     Ok(Json(Sistema {
         versao: env!("CARGO_PKG_VERSION"),
         iniciado_em: estado
@@ -67,6 +109,10 @@ pub async fn sistema(State(estado): State<AppState>) -> Result<Json<Sistema>, Er
             banco_inicial: banco_inicial.and_then(|v| serde_json::from_str(&v).ok()),
         },
         cache: estado.provedor.estatisticas().await,
+        emitentes,
+        contingencias_abertas: contingencias::abertas(&estado.pool).await?,
+        alertas_abertos,
+        notas_pendentes,
     }))
 }
 

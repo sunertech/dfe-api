@@ -123,10 +123,16 @@ fn servir() -> Result<(), Box<dyn std::error::Error>> {
         let ouvinte = tokio::net::TcpListener::bind(endereco).await?;
         tracing::info!(%endereco, versao = env!("CARGO_PKG_VERSION"), "dfe-api no ar");
         let workers = worker::iniciar(&estado);
+        let e = estado.clone();
         axum::serve(ouvinte, app)
-            .with_graceful_shutdown(sinal_de_parada())
+            .with_graceful_shutdown(async move {
+                sinal_de_parada().await;
+                e.parar();
+            })
             .await?;
-        workers.parar().await;
+        // Também no caso de o servidor cair sozinho.
+        estado.parar();
+        workers.terminar().await;
         pool.close().await;
         tracing::info!("dfe-api encerrado");
         Ok(())

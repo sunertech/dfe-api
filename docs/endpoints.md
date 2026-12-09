@@ -26,15 +26,15 @@
 | Método | Rota | Descrição |
 |---|---|---|
 | GET | `/v1/saude` | **Público.** `{"status":"ok"}`. Só liveness, sem dados |
-| GET | `/v1/sistema` | Versão, `iniciado_em`, `uptime_s`, `host_loopback`, `banco: {versao_migracao, banco_inicial: {gerado_em, versao_api, migracao} \| null}` (F1) e `cache` do `Provedor`: `{entradas, bytes, limite_bytes, acertos, faltas}` (F2). Depois: ambiente por emitente, estado dos workers, contingências abertas, validade do certificado ativo |
+| GET | `/v1/sistema` | Versão, `iniciado_em`, `uptime_s`, `host_loopback`, `banco: {versao_migracao, banco_inicial: {gerado_em, versao_api, migracao} \| null}` (F1) e `cache` do `Provedor`: `{entradas, bytes, limite_bytes, acertos, faltas}` (F2). Também `emitentes` (ambiente e validade do certificado ativo), `contingencias_abertas`, `alertas_abertos` e `notas_pendentes` |
 | GET | `/v1/configuracoes` | Configurações de negócio (segredos omitidos) |
 | PATCH | `/v1/configuracoes` | Altera chaves (`timeout_nfce_ms`, `contingencia_automatica`, `prazo_contingencia_h`, `responsavel_tecnico`…) sem reiniciar; `null` volta ao padrão. `responsavel_tecnico_csrt` é somente escrita (o GET mostra `responsavel_tecnico_csrt_configurado`). Lista e padrões em [`banco.md`](banco.md) §8 |
-| GET | `/v1/alertas` | `?resolvidos=false&severidade=critico` |
+| GET | `/v1/alertas` | `?resolvidos=false&severidade=critico&tipo=`. Tipos: `rejeicao_contingencia`, `numero_duplicado`, `falha_xsd`, `protocolo_divergente`, `prazo_contingencia`, `nota_incerta`, `substituicao_recusada`, `inutilizacao_recusada`, `tarefa_falhou` |
 | POST | `/v1/alertas/{id}/resolver` | Marca como resolvido |
 | POST | `/v1/backups` | Gera backup agora (`VACUUM INTO`) |
 | GET | `/v1/backups` | Lista backups |
 | GET | `/v1/backups/{nome}` | Download do arquivo |
-| GET | `/v1/notificacoes` | SSE (`text/event-stream`): `nota.autorizada`, `nota.rejeitada`, `nota.incerta`, `contingencia.aberta`, `contingencia.encerrada`, `alerta.criado` |
+| GET | `/v1/notificacoes` | SSE (`text/event-stream`): `nota.<situação>` (`nota.autorizada`, `nota.rejeitada`, `nota.contingencia`, `nota.incerta`…), `contingencia.aberta`, `contingencia.encerrada`, `alerta.criado`; `data` é o JSON do recurso. `perdidas` (`{quantidade}`) avisa o cliente lento de que perdeu algumas. Exige o token no cabeçalho, então use `fetch` com leitura do stream, não `EventSource` |
 
 ## 3. SEFAZ e contingência
 

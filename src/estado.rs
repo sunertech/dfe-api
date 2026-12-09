@@ -5,11 +5,12 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use sqlx::SqlitePool;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 
 use crate::config::Config;
 use crate::dominio::configuracoes::{self, Configuracoes};
 use crate::dominio::contexto::{Contextos, Transporte, transporte_https};
+use crate::dominio::notificacoes::Notificacoes;
 use crate::erro::ErroApi;
 use crate::provedor::ProvedorSqlite;
 use crate::seguranca::cripto::Cofre;
@@ -40,6 +41,9 @@ pub struct Estado {
     pub travas: Travas,
     /// Chamam os workers antes da hora.
     pub sinais: Sinais,
+    /// Notificações em tempo real.
+    pub notificacoes: Notificacoes,
+    parada: watch::Sender<bool>,
     configuracoes: RwLock<Arc<Configuracoes>>,
     relogio: Relogio,
     /// Momento em que o servidor subiu.
@@ -111,6 +115,8 @@ impl Estado {
             transporte: dependencias.transporte,
             travas: Travas::default(),
             sinais: Sinais::default(),
+            notificacoes: Notificacoes::default(),
+            parada: watch::Sender::new(false),
             configuracoes: RwLock::default(),
             relogio: dependencias.relogio,
             iniciado_em: Utc::now(),
@@ -184,6 +190,16 @@ impl Estado {
     pub fn preaquecer(&self) {
         let provedor = self.provedor.clone();
         tokio::spawn(async move { provedor.preaquecer().await });
+    }
+
+    /// Manda parar os workers e as conexões que ficam abertas.
+    pub fn parar(&self) {
+        self.parada.send_replace(true);
+    }
+
+    /// Avisa quando o servidor está parando.
+    pub fn parada(&self) -> watch::Receiver<bool> {
+        self.parada.subscribe()
     }
 
     /// Tempo desde a subida.

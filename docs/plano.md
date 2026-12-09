@@ -139,6 +139,7 @@ DFe-API/
 │   │   ├── reconciliacao.rs        # notas incertas, duplicidade, substituição (110112)
 │   │   ├── eventos.rs              # cancelamento, CC-e
 │   │   ├── inutilizacao.rs         # manual + lacunas
+│   │   ├── alertas.rs, notificacoes.rs   # alertas e notificações em tempo real
 │   │   ├── documentos.rs           # cupom NFC-e (dados/linhas/PDF), DANFE NF-e (PDF) e comprovante não fiscal (Formatador da Lib)
 │   │   └── exportacao.rs           # ZIP de XMLs para o contador
 │   ├── worker/
@@ -152,7 +153,8 @@ DFe-API/
 │       ├── mod.rs                  # Router /v1 + middlewares
 │       ├── extrair.rs              # corpo JSON, query, id e paginação com erro em problem+json
 │       ├── referencia.rs           # consultas às tabelas de referência (/v1/ncms, /v1/municipios…)
-│       ├── sistema.rs              # inclui SSE /v1/notificacoes
+│       ├── sistema.rs
+│       ├── notificacoes.rs         # SSE /v1/notificacoes e alertas
 │       ├── sefaz.rs
 │       ├── emitentes.rs            # emitentes, CSC, certificados, séries, autXML
 │       ├── cadastros.rs            # rotas CRUD genéricas
@@ -177,6 +179,7 @@ DFe-API/
 │   ├── vendas.rs
 │   ├── emissao.rs                  # inclui o cupom em linhas na resposta e a numeração concorrente
 │   ├── reemissao.rs
+│   ├── notificacoes.rs
 │   ├── sincronizacao.rs            # transmissão das pendentes, monitor da SEFAZ, retomada depois de queda
 │   ├── contingencia.rs
 │   └── reconciliacao.rs
@@ -326,7 +329,7 @@ Duplicidade com **outra** chave (539) não se resolve consultando: a nota fica `
 
 ### 7.9 Notificações (SSE)
 
-`GET /v1/notificacoes` mantém um stream com `nota.autorizada`, `nota.rejeitada`, `nota.incerta`, `contingencia.aberta`, `contingencia.encerrada` e `alerta.criado`. Serve, por exemplo, para o PDV saber quando uma nota emitida em contingência foi autorizada.
+`GET /v1/notificacoes` mantém um stream com `nota.<situação>` (`nota.autorizada`, `nota.rejeitada`, `nota.contingencia`…), `contingencia.aberta`, `contingencia.encerrada` e `alerta.criado`. Serve, por exemplo, para o PDV saber quando uma nota emitida em contingência foi autorizada. Quem não está conectado na hora perde a notificação: ao conectar, o PDV consulta `/v1/notas/pendentes` e `/v1/alertas`.
 
 ### 7.10 Banco inicial
 
@@ -412,7 +415,7 @@ Desligamento gracioso: termina a tarefa em andamento e grava o estado antes de s
 | F3 | ✅ | Emissor e cadastros: emitentes, certificados (cifrados), séries, caixas, clientes, produtos, perfis tributários, formas | — | CRUDs completos; upload de `.pfx` valida titular/validade |
 | F4 | ✅ | Vendas + emissão NFC-e normal + cupom (linhas, dados, PDF) | E5, E6 (cupom) | Venda finalizada e autorizada em homologação com o cupom em linhas na resposta; numeração concorrente sem buracos nem duplicatas |
 | F5 | ✅ | Contingência, sincronizador, reconciliador, monitor | E6 | Testes com SEFAZ simulada: não chegou / timeout / duplicidade / 217 / 110112 |
-| F6 |  | Notificações SSE e alertas | — | PDV de teste recebe `nota.autorizada` de nota que estava em contingência |
+| F6 | ✅ | Notificações SSE e alertas | — | PDV de teste recebe `nota.autorizada` de nota que estava em contingência |
 | F7 |  | Eventos (cancelamento), inutilização, exportação, relatórios | E5 | Cancelamento, inutilização e ZIP do contador |
 | F8 |  | NF-e 55 (SVC, CC-e, DANFE PDF) | E7 | Venda a CNPJ e devolução autorizadas |
 | F9 |  | NFS-e Nacional | E8 | DPS autorizada na produção restrita |

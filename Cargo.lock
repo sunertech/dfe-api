@@ -752,6 +752,7 @@ dependencies = [
  "dotenvy",
  "encoding_rs",
  "flate2",
+ "futures-util",
  "http-body-util",
  "moka",
  "rand 0.10.5",

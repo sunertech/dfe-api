@@ -268,7 +268,8 @@ async fn workers_rodam_e_param() {
     }
     assert_eq!(situacao(&l.api, &id).await, "autorizada");
     assert!(l.api.sefaz.quantos(Servico::Status) >= 1);
-    tokio::time::timeout(Duration::from_secs(5), workers.parar())
+    l.api.estado.parar();
+    tokio::time::timeout(Duration::from_secs(5), workers.terminar())
         .await
         .expect("os workers param");
 }

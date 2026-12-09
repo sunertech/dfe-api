@@ -20,6 +20,7 @@ pub async fn abrir(
     match alertas::abrir(&estado.pool, &novo).await {
         Ok(Some(a)) => {
             tracing::warn!(alerta = a.id, tipo, %severidade, nota = nota_id, "{}", a.mensagem);
+            estado.notificacoes.publicar("alerta.criado", &a);
         }
         Ok(None) => {}
         Err(erro) => tracing::error!(%erro, tipo, "alerta não gravado"),

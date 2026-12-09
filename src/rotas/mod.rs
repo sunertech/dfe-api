@@ -11,6 +11,7 @@ pub mod emitentes;
 pub mod extrair;
 pub mod idempotencia;
 pub mod notas;
+pub mod notificacoes;
 pub mod referencia;
 pub mod sefaz;
 pub mod sistema;
@@ -60,6 +61,7 @@ pub fn router(estado: AppState) -> Router {
         .merge(vendas::rotas())
         .merge(emissao::rotas())
         .merge(notas::rotas())
+        .merge(notificacoes::rotas())
         .merge(sefaz::rotas())
         .merge(tarefas::rotas())
         .fallback(nao_encontrado)

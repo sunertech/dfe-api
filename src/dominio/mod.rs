@@ -10,6 +10,7 @@ pub mod emissao;
 pub mod eventos;
 pub mod inutilizacao;
 pub mod montagem;
+pub mod notificacoes;
 pub mod numeracao;
 pub mod reconciliacao;
 pub mod reemissao;

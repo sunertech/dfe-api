@@ -11,7 +11,7 @@ use sqlx::SqliteConnection;
 
 use super::contexto::{self, NOTA};
 use super::montagem::{self, Montada};
-use super::{alertas, contingencia, numeracao};
+use super::{alertas, contingencia, notificacoes, numeracao};
 use crate::db::repositorio::alertas::Severidade;
 use crate::db::repositorio::cadastro::Registro;
 use crate::db::repositorio::contingencias::{self, Contingencia, TipoContingencia};
@@ -302,6 +302,9 @@ async fn assinar(
     notas::transicionar(&mut tx, registro.id, &[de], &Mudanca::para(para)).await?;
     gravar_assinada(&mut tx, registro.id, &preparada, &xml, contingencia_id).await?;
     tx.commit().await?;
+    if off_line {
+        notificacoes::nota(estado, registro.id).await;
+    }
     Ok((preparada, xml))
 }
 
@@ -365,6 +368,7 @@ pub async fn rejeitar_localmente(
     )
     .await?;
     tx.commit().await?;
+    notificacoes::nota(estado, id).await;
     let mensagem = format!("A nota {id} não passou na assinatura ou no XSD: {motivo}");
     alertas::abrir(estado, "falha_xsd", Severidade::Critico, Some(id), mensagem).await;
     Ok(ErroApi::Xsd {
@@ -461,6 +465,7 @@ pub async fn concluir_envio(
         }
     };
     tx.commit().await?;
+    notificacoes::nota(estado, id).await;
     if let Envio::Respondido(situacao) = envio {
         avisar(estado, id, situacao).await?;
     }
