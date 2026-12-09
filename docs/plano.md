@@ -263,7 +263,7 @@ criada ──▶ assinada ──▶ transmitindo ──┬──▶ autorizada �
    - `Rejeitada` → `rejeitada` (422 para o PDV, com cStat/motivo; pode corrigir e `reemitir` com o mesmo número).
    - `Denegada` → `denegada` (número consumido).
    - `Duplicidade` → tarefa `reconciliar` (consulta pela chave).
-   - `Err(e)` com `e.permite_contingencia()` e contingência automática ligada → 7.2.
+   - `Err(e)` de comunicação (menos SOAP Fault e consumo indevido) e contingência automática ligada → 7.2.
 7. Responde `201` com a situação final (`autorizada` ou `contingencia`) e o **`cupom` em linhas formatadas** na largura do caixa (`caixas.cupom_colunas` / `cupom_colunas_condensado`), pronto para o PDV imprimir. `cupom: "dados"` troca para o JSON de dados; `cupom: "nenhum"` omite.
 
 ### 7.2 Entrada em contingência off-line (NFC-e)
@@ -271,7 +271,7 @@ criada ──▶ assinada ──▶ transmitindo ──┬──▶ autorizada �
 | Erro de comunicação | A nota original… | Ação |
 |---|---|---|
 | **Não chegou** (`Conexao`, `Tls`) | não existe na SEFAZ | **Mesmo número**: `contingencia_offline` (nova chave por causa do `tpEmis`), reassina, **valida no XSD**, grava como `contingencia` |
-| **Talvez tenha chegado** (`Timeout`, 5xx) | pode ter sido autorizada | Original → `incerta`; **reserva número novo** para a substituta em contingência (`substituta_id`); a reconciliação resolve depois |
+| **Talvez tenha chegado** (`Timeout`, 5xx, resposta inválida) | pode ter sido autorizada | Original → `incerta`; **reserva número novo** para a substituta em contingência (`substituta_id`); a reconciliação resolve depois |
 
 Em ambos os casos: abre (ou reaproveita) o registro em `contingencias` (início, motivo ≥ 15 caracteres), gera o cupom (linhas) com as mensagens de contingência e as vias exigidas e devolve `201` com `situacao: "contingencia"`. **O caixa não fica parado.**
 

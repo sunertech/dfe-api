@@ -105,6 +105,11 @@ impl Emitente {
             Err(e) => Err(ErroApi::Interno(e.to_string())),
         }
     }
+
+    /// UF do emitente.
+    pub async fn uf(&self, estado: &Estado) -> Result<dfe::comum::Uf, ErroApi> {
+        self.municipio(estado).await.map(|m| m.uf)
+    }
 }
 
 impl Cadastro for Emitente {

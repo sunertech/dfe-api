@@ -20,7 +20,7 @@ use crate::db::tipos::Modelo;
 use crate::dominio::avulsa::{self, PedidoNfce};
 use crate::dominio::configuracoes::FormatoCupom;
 use crate::dominio::reemissao::{self, Reemissao};
-use crate::dominio::{documentos, emissao, montagem, numeracao};
+use crate::dominio::{contingencia, documentos, emissao, montagem, numeracao};
 use crate::erro::ErroApi;
 use crate::estado::{AppState, Trava};
 use crate::tempo::Instante;
@@ -105,6 +105,9 @@ pub async fn responder(
     let mut corpo = json!({ "nota": &nota });
     if let Some(id) = nota.venda_id {
         corpo["venda"] = serde_json::to_value(vendas::venda(&estado.pool, id).await?)?;
+    }
+    if let Some(resumo) = contingencia::resumo(estado, &nota).await? {
+        corpo["contingencia"] = serde_json::to_value(resumo)?;
     }
     if status == StatusCode::CREATED
         && let Some(cupom) = cupom_da_resposta(estado, &nota, opcoes).await?
@@ -369,7 +372,7 @@ async fn reemitir(
             let pedido: Reemissao = de_json(pedido)?;
             let nota = notas::nota(&e.pool, id).await?;
             conferir_opcoes(&e, &opcoes, nota.caixa_id).await?;
-            reemissao::reemitir(&e, id, pedido).await?;
+            let id = reemissao::reemitir(&e, id, pedido).await?;
             responder(&e, id, &opcoes).await
         },
     )

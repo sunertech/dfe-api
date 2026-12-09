@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use sqlx::SqlitePool;
+use tokio::sync::Notify;
 
 use crate::config::Config;
 use crate::dominio::configuracoes::{self, Configuracoes};
@@ -37,6 +38,8 @@ pub struct Estado {
     pub transporte: Transporte,
     /// Notas e vendas em processamento.
     pub travas: Travas,
+    /// Chamam os workers antes da hora.
+    pub sinais: Sinais,
     configuracoes: RwLock<Arc<Configuracoes>>,
     relogio: Relogio,
     /// Momento em que o servidor subiu.
@@ -50,6 +53,13 @@ impl std::fmt::Debug for Estado {
             .field("config", &self.config)
             .finish_non_exhaustive()
     }
+}
+
+/// Chamam os workers antes da hora.
+#[derive(Debug, Default)]
+pub struct Sinais {
+    /// Há nota a transmitir.
+    pub sincronizador: Notify,
 }
 
 /// O que os testes trocam.
@@ -94,6 +104,7 @@ impl Estado {
             contextos: Contextos::default(),
             transporte: dependencias.transporte,
             travas: Travas::default(),
+            sinais: Sinais::default(),
             configuracoes: RwLock::default(),
             relogio: dependencias.relogio,
             iniciado_em: Utc::now(),

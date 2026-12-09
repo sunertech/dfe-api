@@ -12,6 +12,7 @@ pub mod extrair;
 pub mod idempotencia;
 pub mod notas;
 pub mod referencia;
+pub mod sefaz;
 pub mod sistema;
 pub mod tabelas;
 pub mod vendas;
@@ -58,6 +59,7 @@ pub fn router(estado: AppState) -> Router {
         .merge(vendas::rotas())
         .merge(emissao::rotas())
         .merge(notas::rotas())
+        .merge(sefaz::rotas())
         .fallback(nao_encontrado)
         .layer(from_fn_with_state(estado.clone(), token::exigir_token));
 

@@ -567,11 +567,13 @@ async fn comunicacoes_ficam_registradas() {
     assert_eq!((http, cstat), (200, 100));
 }
 
-/// Sem contingência (F5), uma falha de comunicação deixa a nota pendente.
+/// Com a contingência automática desligada, uma falha de comunicação deixa a nota pendente.
 #[tokio::test]
 async fn falha_de_comunicacao_deixa_a_nota_pendente() {
     let dir = tempfile::tempdir().unwrap();
     let l = Loja::nova(dir.path()).await;
+    let desligada = json!({ "contingencia_automatica": false });
+    l.api.patch("/v1/configuracoes", desligada).await;
     for (resposta, situacao) in [
         (Resposta::Conexao, "assinada"),
         (Resposta::Timeout, "incerta"),

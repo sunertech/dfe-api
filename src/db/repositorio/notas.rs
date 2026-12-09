@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, FromRow, QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 
-use super::cadastro::inexistente;
+use super::cadastro::{inexistente, paginar};
 use super::vendas::filtrar_periodo;
 use crate::db::compressao;
 use crate::db::escala::Escala4;
@@ -263,17 +263,7 @@ pub async fn listar(
         }
         filtrar_periodo(q, "data_emissao", f.de, f.ate);
     };
-    let mut q = QueryBuilder::new("SELECT COUNT(*)");
-    montar(&mut q);
-    let total: i64 = q.build_query_scalar().fetch_one(pool).await?;
-    let mut q = QueryBuilder::new(format!("SELECT {COLUNAS}"));
-    montar(&mut q);
-    q.push(" ORDER BY id DESC LIMIT ")
-        .push_bind(i64::from(pagina.por_pagina))
-        .push(" OFFSET ")
-        .push_bind(pagina.deslocamento());
-    let dados = q.build_query_as().fetch_all(pool).await?;
-    Ok(pagina.lista(dados, total))
+    paginar(pool, pagina, COLUNAS, "id DESC", montar).await
 }
 
 // ───────────────────────────── histórico ─────────────────────────────
@@ -542,6 +532,34 @@ pub async fn gravar_protocolo(
     sqlx::query("UPDATE notas SET protocolo = ?, data_autorizacao = ? WHERE id = ?")
         .bind(numero)
         .bind(data)
+        .bind(id)
+        .execute(conexao)
+        .await?;
+    Ok(())
+}
+
+/// Grava o recibo do lote em processamento.
+pub async fn gravar_recibo(
+    conexao: &mut SqliteConnection,
+    id: i64,
+    recibo: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE notas SET recibo = ? WHERE id = ?")
+        .bind(recibo)
+        .bind(id)
+        .execute(conexao)
+        .await?;
+    Ok(())
+}
+
+/// Liga a nota à que a substitui.
+pub async fn gravar_substituta(
+    conexao: &mut SqliteConnection,
+    id: i64,
+    substituta_id: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE notas SET substituta_id = ? WHERE id = ?")
+        .bind(substituta_id)
         .bind(id)
         .execute(conexao)
         .await?;

@@ -7,7 +7,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 
-use super::cadastro::{Registro, buscar, inexistente};
+use super::cadastro::{Registro, buscar, inexistente, paginar};
 use super::caixas::{Caixa, FormaPagamento, bandeira};
 use super::clientes::{Cliente, normalizar_documento};
 use super::produtos::{Produto, por_codigo};
@@ -439,17 +439,7 @@ pub async fn listar(
         }
         filtrar_periodo(q, "criado_em", f.de, f.ate);
     };
-    let mut q = QueryBuilder::new("SELECT COUNT(*)");
-    montar(&mut q);
-    let total: i64 = q.build_query_scalar().fetch_one(pool).await?;
-    let mut q = QueryBuilder::new("SELECT *");
-    montar(&mut q);
-    q.push(" ORDER BY id DESC LIMIT ")
-        .push_bind(i64::from(pagina.por_pagina))
-        .push(" OFFSET ")
-        .push_bind(pagina.deslocamento());
-    let dados = q.build_query_as().fetch_all(pool).await?;
-    Ok(pagina.lista(dados, total))
+    paginar(pool, pagina, "*", "id DESC", montar).await
 }
 
 // ───────────────────────────── gravação ─────────────────────────────

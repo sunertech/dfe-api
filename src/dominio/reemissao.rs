@@ -31,8 +31,9 @@ pub struct Reemissao {
 /// Campos que identificam a nota e não mudam na correção.
 const FIXOS: [&str; 5] = ["modelo", "serie", "numero", "emissao", "codigo"];
 
-/// Corrige e reemite a nota rejeitada, com o mesmo número.
-pub async fn reemitir(estado: &AppState, id: i64, pedido: Reemissao) -> Result<(), ErroApi> {
+/// Corrige e reemite a nota rejeitada, com o mesmo número. Devolve o id da nota que vale
+/// (outra, se a SEFAZ não responder: ver [`emissao::processar`]).
+pub async fn reemitir(estado: &AppState, id: i64, pedido: Reemissao) -> Result<i64, ErroApi> {
     let _trava = estado
         .travas
         .tentar(Trava::Nota(id))
@@ -86,7 +87,7 @@ pub async fn reemitir(estado: &AppState, id: i64, pedido: Reemissao) -> Result<(
     notas::regravar(&mut tx, id, &previa.nota).await?;
     notas::gravar_calculo(&mut tx, id, &previa.nota, &previa.calculo, &produtos).await?;
     tx.commit().await?;
-    emissao::assinar_e_transmitir(estado, &ctx, id, previa.nota).await
+    emissao::processar(estado, &ctx, id, previa.nota).await
 }
 
 /// Monta de novo a nota da venda.

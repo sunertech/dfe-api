@@ -44,7 +44,7 @@
 | POST | `/v1/sefaz/status/consultar` | `{emitente_id?, modelo}`: força a consulta (respeita o intervalo mínimo; `429` se cedo demais) |
 | GET | `/v1/sefaz/cadastro` | `?uf=&documento=`: consulta cadastro de contribuinte (NF-e, opcional) |
 | GET | `/v1/contingencias` | Histórico; `?abertas=true` |
-| POST | `/v1/contingencias` | Entrada manual: `{emitente_id, modelo, tipo: "offline"\|"svc_an"\|"svc_rs", motivo}` |
+| POST | `/v1/contingencias` | Entrada manual: `{emitente_id?, modelo, tipo?: "offline"\|"svc_an"\|"svc_rs", motivo}` (15 a 256 caracteres; vai no `xJust`). Sem `tipo`: `offline` na NFC-e, o SVC da UF na NF-e. `409` se já há uma aberta no modelo. Só sai com `/encerrar` (a automática sai sozinha quando a SEFAZ volta) |
 | POST | `/v1/contingencias/{id}/encerrar` | Encerra; o sincronizador passa a transmitir as pendentes |
 
 ## 4. Emitentes, certificados e séries

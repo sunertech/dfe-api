@@ -5,6 +5,7 @@ use sqlx::{SqliteConnection, SqlitePool};
 use crate::db::repositorio::cadastro::Registro;
 use crate::db::repositorio::caixas::Caixa;
 use crate::db::repositorio::emitentes::{Emitente, Serie};
+use crate::db::repositorio::notas::Nota;
 use crate::db::tipos::Modelo;
 use crate::erro::ErroApi;
 
@@ -56,6 +57,24 @@ pub async fn serie_para(
             "o emitente não tem série de {modelo} ativa em {ambiente}"
         ))
     })
+}
+
+/// Reserva o próximo número da série de uma nota já emitida.
+pub async fn reservar_na_serie_de(
+    conexao: &mut SqliteConnection,
+    nota: &Nota,
+) -> Result<i64, ErroApi> {
+    let serie: i64 = sqlx::query_scalar(
+        "SELECT id FROM series WHERE emitente_id = ? AND modelo = ? AND ambiente = ?
+             AND serie = ?",
+    )
+    .bind(nota.emitente_id)
+    .bind(nota.modelo)
+    .bind(nota.ambiente)
+    .bind(nota.serie)
+    .fetch_one(&mut *conexao)
+    .await?;
+    reservar(conexao, serie).await
 }
 
 /// Reserva o próximo número da série, dentro da transação que grava a nota: se ela for

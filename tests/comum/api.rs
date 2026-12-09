@@ -2,11 +2,12 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DateTime, Duration, TimeZone, Utc};
 use dfe_api::estado::{AppState, Dependencias, Estado};
 use serde_json::{Value, json};
 
@@ -29,6 +30,7 @@ pub struct Api {
     pub estado: AppState,
     pub rotas: Router,
     pub sefaz: Arc<Sefaz>,
+    avanco: Arc<AtomicI64>,
 }
 
 impl Api {
@@ -51,11 +53,15 @@ impl Api {
         sefaz: Arc<Sefaz>,
     ) -> Self {
         let http = sefaz.clone();
+        let avanco = Arc::new(AtomicI64::new(0));
+        let segundos = avanco.clone();
         let estado = Estado::com(
             config(dir, &[]),
             pool,
             Dependencias {
-                relogio: Arc::new(move || instante),
+                relogio: Arc::new(move || {
+                    instante + Duration::seconds(segundos.load(Ordering::SeqCst))
+                }),
                 transporte: Arc::new(move |_| Ok(http.clone())),
             },
         );
@@ -63,7 +69,13 @@ impl Api {
             rotas: dfe_api::rotas::router(estado.clone()),
             estado,
             sefaz,
+            avanco,
         }
+    }
+
+    /// Adianta o relógio.
+    pub fn avancar(&self, segundos: i64) {
+        self.avanco.fetch_add(segundos, Ordering::SeqCst);
     }
 
     /// Faz o pedido e devolve o status e o corpo (`null` se vazio).

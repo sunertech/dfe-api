@@ -195,14 +195,26 @@ pub async fn listar<C: Cadastro>(
             condicao_busca(q, C::BUSCA, busca);
         }
     };
+    paginar(pool, pagina, "*", &format!("{}, id", C::ORDEM), montar).await
+}
+
+/// Página de uma consulta: `montar` escreve do `FROM` em diante (sem `ORDER BY`).
+pub async fn paginar<T>(
+    pool: &SqlitePool,
+    pagina: Paginacao,
+    colunas: &str,
+    ordem: &str,
+    montar: impl Fn(&mut QueryBuilder<Sqlite>),
+) -> Result<Lista<T>, ErroApi>
+where
+    T: for<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> + Send + Unpin,
+{
     let mut q = QueryBuilder::new("SELECT COUNT(*)");
     montar(&mut q);
     let total: i64 = q.build_query_scalar().fetch_one(pool).await?;
-    let mut q = QueryBuilder::new("SELECT *");
+    let mut q = QueryBuilder::new(format!("SELECT {colunas}"));
     montar(&mut q);
-    q.push(" ORDER BY ")
-        .push(C::ORDEM)
-        .push(", id LIMIT ")
+    q.push(format!(" ORDER BY {ordem} LIMIT "))
         .push_bind(i64::from(pagina.por_pagina))
         .push(" OFFSET ")
         .push_bind(pagina.deslocamento());
