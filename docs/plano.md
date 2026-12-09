@@ -82,22 +82,24 @@ DFe-API/
 │   ├── 0005_fiscal.sql             # contingencias, notas, nota_itens, notas_historico, eventos_fiscais, inutilizacoes, xmls
 │   └── 0006_operacao.sql           # configuracoes, tarefas, idempotencias, comunicacoes, sefaz_status, alertas
 ├── dados/                          # fonte versionada do banco inicial (`preparar-banco`, §7.10); não vai no pacote de instalação
-│   ├── ufs.csv
-│   ├── municipios.csv              # IBGE
+│   ├── ORIGEM.md                   # fonte, formato e situação de cada arquivo; pendências
+│   ├── tabelas.csv                 # manifesto: tabela, arquivo, versão e fonte
+│   ├── ufs.csv                     # IBGE + autorizadores (sped-nfe) + SVC
+│   ├── municipios.csv              # IBGE (5.571)
 │   ├── paises.csv                  # BACEN
-│   ├── cfops.csv
+│   ├── cfops.csv                   # CONFAZ, Ajuste SINIEF 03/22
 │   ├── ncm.json                    # JSON oficial do Siscomex (Tabela_NCM_Vigente_AAAAMMDD.json)
-│   ├── webservices.csv             # Portal NF-e / Sefin Nacional (mesma origem do servicos.json do dfe)
-│   ├── cclass_trib.csv             # tabela oficial cClassTrib (RTC)
+│   ├── webservices.csv             # sped-nfe (NF-e/NFC-e, QR Code e consulta por UF) + Sefin Nacional
 │   ├── aliquotas_ibscbs.csv        # 2026: CBS 0,9% / IBS 0,1%
-│   ├── servicos_nacionais.csv      # lista nacional de serviços (NFS-e)
-│   └── ibpt/                       # CSV oficial por UF (De Olho no Imposto)
+│   ├── ibpt/                       # CSV oficial por UF (De Olho no Imposto)
+│   └── ferramentas/gerar_dados.py  # gera os CSVs a partir das fontes (cClassTrib e serviços nacionais: pendentes)
 ├── src/
 │   ├── main.rs                     # CLI (clap): servir | migrar | preparar-banco | atualizar-referencia <arquivo.db>
 │   │                               #      | gerar-token | gerar-chave | importar <tabela> <arquivo> | instalar-servico
 │   ├── lib.rs                      # módulos da aplicação (os testes de integração usam a biblioteca)
 │   ├── config.rs                   # lê e valida o .env
 │   ├── logs.rs                     # console + arquivo diário em DFE_LOGS (mantém 90 dias)
+│   ├── texto.rs                    # UTF-8/Windows-1252, normalização para busca, datas
 │   ├── estado.rs                   # AppState: pool, Contexto da Lib por emitente, canais dos workers, canal SSE
 │   ├── erro.rs                     # ErroApi → application/problem+json
 │   ├── seguranca/
@@ -109,6 +111,7 @@ DFe-API/
 │   │   ├── mod.rs                  # pool, PRAGMAs, migrações
 │   │   ├── inicial.rs              # gera o banco inicial, copia na 1ª execução, atualiza por pacote
 │   │   ├── compressao.rs           # gzip com limite de tamanho na leitura
+│   │   ├── referencia/             # importação das tabelas de referência (formatos, transação, tabelas_versoes)
 │   │   ├── escala.rs               # Escala4 (INTEGER) ⇄ Decimal
 │   │   └── repositorio/            # um arquivo por agregado: emitentes, series, produtos, vendas, notas, eventos…
 │   ├── provedor/                   # implementação dos traits da Lib
@@ -152,6 +155,7 @@ DFe-API/
 │   ├── comum/mod.rs                # app com SQLite temporário + ClienteHttp falso (SEFAZ simulada)
 │   ├── autenticacao.rs
 │   ├── banco_inicial.rs            # 1ª execução, migrações por cima, atualização por pacote
+│   ├── importacao.rs               # cada formato, erros por linha, transação, dados reais de dados/
 │   ├── provedor.rs                 # consultas contra o banco inicial + cache
 │   ├── emissao.rs                  # inclui o cupom em linhas na resposta
 │   ├── contingencia.rs

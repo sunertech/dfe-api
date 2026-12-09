@@ -1,0 +1,11 @@
+tabela,arquivo,versao,fonte
+ufs,ufs.csv,teste-1,fixture de teste
+municipios,municipios.csv,teste-1,fixture de teste
+paises,paises.csv,teste-1,fixture de teste
+cfops,cfops.csv,teste-1,fixture de teste
+ncms,ncm.json,,
+webservices,webservices.csv,teste-1,fixture de teste
+ibpt,ibpt,,
+cclass_trib,cclass_trib.csv,teste-1,fixture de teste
+aliquotas_ibscbs,aliquotas_ibscbs.csv,2026,fixture de teste
+servicos_nacionais,servicos_nacionais.csv,teste-1,fixture de teste

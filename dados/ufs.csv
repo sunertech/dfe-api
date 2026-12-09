@@ -1,0 +1,28 @@
+codigo,sigla,nome,fuso_horario,autorizador_nfe,autorizador_nfce,svc
+11,RO,Rondônia,America/Porto_Velho,SVRS,SVRS,SVC-AN
+12,AC,Acre,America/Rio_Branco,SVRS,SVRS,SVC-AN
+13,AM,Amazonas,America/Manaus,AM,AM,SVC-RS
+14,RR,Roraima,America/Boa_Vista,SVRS,SVRS,SVC-AN
+15,PA,Pará,America/Belem,SVRS,SVRS,SVC-AN
+16,AP,Amapá,America/Belem,SVRS,SVRS,SVC-AN
+17,TO,Tocantins,America/Araguaina,SVRS,SVRS,SVC-AN
+21,MA,Maranhão,America/Fortaleza,SVAN,SVRS,SVC-RS
+22,PI,Piauí,America/Fortaleza,SVRS,SVRS,SVC-AN
+23,CE,Ceará,America/Fortaleza,SVRS,SVRS,SVC-AN
+24,RN,Rio Grande do Norte,America/Fortaleza,SVRS,SVRS,SVC-AN
+25,PB,Paraíba,America/Fortaleza,SVRS,SVRS,SVC-AN
+26,PE,Pernambuco,America/Recife,PE,SVRS,SVC-RS
+27,AL,Alagoas,America/Maceio,SVRS,SVRS,SVC-AN
+28,SE,Sergipe,America/Maceio,SVRS,SVRS,SVC-AN
+29,BA,Bahia,America/Bahia,BA,SVRS,SVC-RS
+31,MG,Minas Gerais,America/Sao_Paulo,MG,MG,SVC-AN
+32,ES,Espírito Santo,America/Sao_Paulo,SVRS,SVRS,SVC-AN
+33,RJ,Rio de Janeiro,America/Sao_Paulo,SVRS,SVRS,SVC-AN
+35,SP,São Paulo,America/Sao_Paulo,SP,SP,SVC-AN
+41,PR,Paraná,America/Sao_Paulo,PR,PR,SVC-RS
+42,SC,Santa Catarina,America/Sao_Paulo,SVRS,SVRS,SVC-AN
+43,RS,Rio Grande do Sul,America/Sao_Paulo,RS,RS,SVC-AN
+50,MS,Mato Grosso do Sul,America/Campo_Grande,MS,MS,SVC-RS
+51,MT,Mato Grosso,America/Cuiaba,MT,MT,SVC-RS
+52,GO,Goiás,America/Sao_Paulo,GO,GO,SVC-RS
+53,DF,Distrito Federal,America/Sao_Paulo,SVRS,SVRS,SVC-AN

@@ -1,0 +1,5 @@
+codigo,sigla,nome,fuso_horario,autorizador_nfe,autorizador_nfce,svc
+12,AC,Acre,America/Rio_Branco,SVRS,SVRS,SVC-AN
+35,SP,São Paulo,America/Sao_Paulo,SP,SP,SVC-AN
+41,PR,Paraná,America/Sao_Paulo,PR,PR,SVC-RS
+43,RS,Rio Grande do Sul,America/Sao_Paulo,RS,RS,SVC-AN

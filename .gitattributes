@@ -1,0 +1,4 @@
+# Dados de referência e fixtures: bytes exatos (o IBPT é Windows-1252 e as versões podem vir
+# do SHA-256 do conteúdo), sem conversão de fim de linha.
+dados/** -text
+tests/recursos/** -text

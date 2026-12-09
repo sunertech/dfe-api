@@ -1,0 +1,105 @@
+{
+ "Data_Ultima_Atualizacao_NCM": "Vigente em 09/12/2026",
+ "Ato": "Resolução Gecex nº 926/2026",
+ "Nomenclaturas": [
+  {
+   "Codigo": "01",
+   "Descricao": "Animais vivos.",
+   "Data_Inicio": "01/04/2022",
+   "Data_Fim": "31/12/9999",
+   "Tipo_Ato_Ini": "Res Gecex",
+   "Numero_Ato_Ini": "272",
+   "Ano_Ato_Ini": "2021"
+  },
+  {
+   "Codigo": "01.01",
+   "Descricao": "Cavalos, asininos e muares, vivos.",
+   "Data_Inicio": "01/04/2022",
+   "Data_Fim": "31/12/9999",
+   "Tipo_Ato_Ini": "Res Gecex",
+   "Numero_Ato_Ini": "272",
+   "Ano_Ato_Ini": "2021"
+  },
+  {
+   "Codigo": "0101.2",
+   "Descricao": "- Cavalos:",
+   "Data_Inicio": "01/04/2022",
+   "Data_Fim": "31/12/9999",
+   "Tipo_Ato_Ini": "Res Gecex",
+   "Numero_Ato_Ini": "272",
+   "Ano_Ato_Ini": "2021"
+  },
+  {
+   "Codigo": "0101.21.00",
+   "Descricao": "-- Reprodutores de raça pura",
+   "Data_Inicio": "01/04/2022",
+   "Data_Fim": "31/12/9999",
+   "Tipo_Ato_Ini": "Res Gecex",
+   "Numero_Ato_Ini": "272",
+   "Ano_Ato_Ini": "2021"
+  },
+  {
+   "Codigo": "0101.29.00",
+   "Descricao": "-- Outros",
+   "Data_Inicio": "01/04/2022",
+   "Data_Fim": "31/12/9999",
+   "Tipo_Ato_Ini": "Res Gecex",
+   "Numero_Ato_Ini": "272",
+   "Ano_Ato_Ini": "2021"
+  },
+  {
+   "Codigo": "22",
+   "Descricao": "Bebidas, líquidos alcoólicos e vinagres.",
+   "Data_Inicio": "01/04/2022",
+   "Data_Fim": "31/12/9999",
+   "Tipo_Ato_Ini": "Res Gecex",
+   "Numero_Ato_Ini": "272",
+   "Ano_Ato_Ini": "2021"
+  },
+  {
+   "Codigo": "22.02",
+   "Descricao": "Águas, incluindo as águas minerais e as águas gaseificadas, adicionadas de açúcar ou de outros edulcorantes ou aromatizadas e outras bebidas não alcoólicas, exceto sucos (sumos) de fruta ou de produtos hortícolas da posição 20.09.",
+   "Data_Inicio": "01/04/2022",
+   "Data_Fim": "31/12/9999",
+   "Tipo_Ato_Ini": "Res Gecex",
+   "Numero_Ato_Ini": "272",
+   "Ano_Ato_Ini": "2021"
+  },
+  {
+   "Codigo": "2202.10.00",
+   "Descricao": "- Águas, incluindo as águas minerais e as águas gaseificadas, adicionadas de açúcar ou de outros edulcorantes ou aromatizadas",
+   "Data_Inicio": "01/04/2022",
+   "Data_Fim": "31/12/9999",
+   "Tipo_Ato_Ini": "Res Gecex",
+   "Numero_Ato_Ini": "272",
+   "Ano_Ato_Ini": "2021"
+  },
+  {
+   "Codigo": "2202.9",
+   "Descricao": "- Outras:",
+   "Data_Inicio": "01/04/2022",
+   "Data_Fim": "31/12/9999",
+   "Tipo_Ato_Ini": "Res Gecex",
+   "Numero_Ato_Ini": "272",
+   "Ano_Ato_Ini": "2021"
+  },
+  {
+   "Codigo": "2202.99.00",
+   "Descricao": "-- Outras",
+   "Data_Inicio": "01/04/2022",
+   "Data_Fim": "31/12/9999",
+   "Tipo_Ato_Ini": "Res Gecex",
+   "Numero_Ato_Ini": "272",
+   "Ano_Ato_Ini": "2021"
+  },
+  {
+   "Codigo": "2202.90.00",
+   "Descricao": "- Outras (código extinto, só para teste)",
+   "Data_Inicio": "01/01/2017",
+   "Data_Fim": "31/03/2022",
+   "Tipo_Ato_Ini": "Res Camex",
+   "Numero_Ato_Ini": "125",
+   "Ano_Ato_Ini": "2016"
+  }
+ ]
+}

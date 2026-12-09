@@ -1,0 +1,9 @@
+tabela,arquivo,versao,fonte
+ufs,ufs.csv,2026-12-09,IBGE (localidades) + sped-nfe (autorizadores) + Portal NF-e (SVC)
+municipios,municipios.csv,2026-12-09,IBGE (API de localidades)
+paises,paises.csv,2026-12-09,ACBr (tabela de países BACEN/IBGE)
+cfops,cfops.csv,2026-12-09,CONFAZ (Ajuste SINIEF 03/22 alterado pelos 41/22 e 29/23)
+ncms,ncm.json,,
+webservices,webservices.csv,2026-12-08,sped-nfe (storage) + Sefin Nacional
+ibpt,ibpt,,
+aliquotas_ibscbs,aliquotas_ibscbs.csv,2026,LC 214/2025 (ano-teste: CBS 0.9% e IBS UF 0.1%)

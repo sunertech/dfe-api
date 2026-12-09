@@ -8,3 +8,4 @@ pub mod estado;
 pub mod logs;
 pub mod rotas;
 pub mod seguranca;
+pub mod texto;

@@ -12,12 +12,15 @@ axum = "0.8"
 base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 clap = { version = "4", features = ["derive"] }
+csv = "1.4"
 dotenvy = "0.15"
+encoding_rs = "0.8"
 flate2 = "1"
 rand = "0.10"
 rust_decimal = "1.43"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 sqlx = { version = "0.9", default-features = false, features = ["sqlite-bundled", "runtime-tokio", "migrate", "macros"] }
 subtle = "2.6"
 thiserror = "2"
