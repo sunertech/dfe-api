@@ -5,7 +5,6 @@ use dfe::calculo::{Calculo, ItemCalculado};
 use dfe::comum::Valor;
 use dfe::entidade::Nota as NotaLib;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, FromRow, QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 
 use super::cadastro::{inexistente, paginar};
@@ -16,6 +15,7 @@ use crate::db::tipos::{Ambiente, Modelo, enum_texto};
 use crate::erro::ErroApi;
 use crate::rotas::extrair::{Lista, Paginacao};
 use crate::tempo::Instante;
+use crate::texto::sha256;
 
 enum_texto! {
     /// Estado da nota.
@@ -748,10 +748,6 @@ pub async fn gravar_xml(
 ) -> Result<(), ErroApi> {
     let (coluna, id) = dono.coluna();
     let conteudo = compressao::comprimir_xml(xml).map_err(|e| ErroApi::Interno(e.to_string()))?;
-    let sha256: String = Sha256::digest(xml.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
     sqlx::query(AssertSqlSafe(format!(
         "INSERT INTO xmls ({coluna}, tipo, conteudo, sha256, tamanho, criado_em)
          VALUES (?, ?, ?, ?, ?, ?)"
@@ -759,7 +755,7 @@ pub async fn gravar_xml(
     .bind(id)
     .bind(tipo)
     .bind(conteudo)
-    .bind(sha256)
+    .bind(sha256(xml.as_bytes()))
     .bind(xml.len() as i64)
     .bind(Instante::agora())
     .execute(conexao)

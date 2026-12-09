@@ -15,6 +15,7 @@ pub mod inutilizacoes;
 pub mod notas;
 pub mod notificacoes;
 pub mod referencia;
+pub mod relatorios;
 pub mod sefaz;
 pub mod sistema;
 pub mod tabelas;
@@ -65,6 +66,7 @@ pub fn router(estado: AppState) -> Router {
         .merge(notas::rotas())
         .merge(notificacoes::rotas())
         .merge(sefaz::rotas())
+        .merge(relatorios::rotas())
         .merge(eventos::rotas())
         .merge(inutilizacoes::rotas())
         .merge(tarefas::rotas())

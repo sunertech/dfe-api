@@ -1,6 +1,15 @@
 //! Utilitários de texto: decodificação de arquivos importados, normalização para busca e datas.
 
 use chrono::NaiveDate;
+use sha2::{Digest, Sha256};
+
+/// SHA-256 em hexadecimal.
+pub fn sha256(dados: &[u8]) -> String {
+    Sha256::digest(dados)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
 
 /// Decodifica um arquivo de texto: UTF-8 (com ou sem BOM) ou, se não for UTF-8 válido,
 /// Windows-1252 (o IBPT e vários arquivos oficiais vêm assim).

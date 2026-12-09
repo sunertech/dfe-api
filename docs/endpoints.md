@@ -189,10 +189,10 @@ CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&arquivados=&pagina=`, 
 
 | Método | Rota | Descrição |
 |---|---|---|
-| GET | `/v1/exportacoes/xml` | `?de=&ate=&modelo=&emitente_id=` → **ZIP** com XMLs autorizados, eventos e inutilizações (para o contador) |
-| GET | `/v1/relatorios/resumo` | `?de=&ate=`: quantidade e valor por situação/modelo; contingências do período |
-| GET | `/v1/relatorios/faturamento` | `?de=&ate=&agrupar=dia\|mes\|forma_pagamento\|produto\|caixa` |
-| GET | `/v1/relatorios/tributos` | `?de=&ate=&agrupar=cfop\|icms\|pis_cofins\|cclass_trib`: base e valores de ICMS, PIS/COFINS, **IBS (UF/Mun), CBS, IS** |
+| GET | `/v1/exportacoes/xml` | `?de=&ate=&modelo=&emitente_id=` (`de` e `ate` obrigatórios) → **ZIP** com XMLs autorizados, eventos e inutilizações (para o contador), em pastas por CNPJ. O `leia-me.txt` traz as quantidades e as notas do período que ainda não foram autorizadas |
+| GET | `/v1/relatorios/resumo` | `?de=&ate=&emitente_id=`: quantidade e valor por situação/modelo; contingências do período |
+| GET | `/v1/relatorios/faturamento` | `?de=&ate=&emitente_id=&agrupar=dia\|mes\|forma_pagamento\|produto\|caixa`: notas de venda autorizadas ou em contingência (venda sem nota não entra; pagamento já sem o troco) |
+| GET | `/v1/relatorios/tributos` | `?de=&ate=&emitente_id=&agrupar=cfop\|icms\|pis_cofins\|cclass_trib`: base e valores de ICMS, PIS/COFINS, **IBS (UF/Mun), CBS, IS** |
 
 ---
 

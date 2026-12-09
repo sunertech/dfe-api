@@ -10,12 +10,12 @@ use axum::Json;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 
 use crate::erro::ErroApi;
 use crate::estado::AppState;
 use crate::tempo::Instante;
+use crate::texto::sha256;
 
 const CABECALHO: &str = "idempotency-key";
 /// Tamanho máximo da chave.
@@ -88,10 +88,7 @@ fn chave(cabecalhos: &HeaderMap) -> Result<Option<String>, ErroApi> {
 
 /// SHA-256 do corpo (os campos em ordem, então a ordem do JSON enviado não importa).
 fn hash(corpo: &Value) -> String {
-    Sha256::digest(corpo.to_string().as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    sha256(corpo.to_string().as_bytes())
 }
 
 enum Reserva {
