@@ -4,6 +4,8 @@
 //! rota. Só `GET /v1/saude` dispensa o token; rota desconhecida sem token dá `401` (não revela
 //! quais rotas existem).
 
+pub mod cadastros;
+pub mod emitentes;
 pub mod extrair;
 pub mod referencia;
 pub mod sistema;
@@ -42,6 +44,7 @@ pub fn router(estado: AppState) -> Router {
             post(tabelas::importar).layer(DefaultBodyLimit::max(tabelas::LIMITE_IMPORTACAO)),
         )
         .merge(referencia::rotas())
+        .merge(emitentes::rotas())
         .fallback(nao_encontrado)
         .layer(from_fn_with_state(estado.clone(), token::exigir_token));
 

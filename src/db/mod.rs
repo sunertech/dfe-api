@@ -5,6 +5,8 @@ pub mod compressao;
 pub mod escala;
 pub mod inicial;
 pub mod referencia;
+pub mod repositorio;
+pub mod tipos;
 
 use std::path::Path;
 use std::time::Duration;

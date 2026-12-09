@@ -105,8 +105,26 @@ impl ErroApi {
 }
 
 impl From<sqlx::Error> for ErroApi {
+    /// Violação de unicidade ou de chave estrangeira → `409`; o resto → `500`.
     fn from(e: sqlx::Error) -> Self {
+        if let sqlx::Error::Database(d) = &e {
+            if d.is_unique_violation() {
+                // "UNIQUE constraint failed: clientes.documento"
+                let mensagem = d.message();
+                let campo = mensagem.rsplit('.').next().unwrap_or(mensagem);
+                return Self::Conflito(format!("já existe um registro com o mesmo {campo}"));
+            }
+            if d.is_foreign_key_violation() {
+                return Self::Conflito("referência a um registro inexistente ou em uso".into());
+            }
+        }
         Self::Interno(e.to_string())
+    }
+}
+
+impl From<crate::seguranca::cripto::ErroCripto> for ErroApi {
+    fn from(e: crate::seguranca::cripto::ErroCripto) -> Self {
+        Self::Indisponivel(e.to_string())
     }
 }
 

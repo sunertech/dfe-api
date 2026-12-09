@@ -7,6 +7,7 @@ use axum::Json;
 use axum::extract::{Multipart, Path, State};
 use serde::Serialize;
 
+use super::extrair::erro_multipart;
 use crate::db::inicial::{self, Atualizacao, ErroInicial};
 use crate::db::referencia::{self, Arquivo, ErroImportacao, Opcoes, Resumo, Tabela};
 use crate::erro::{ErroApi, ErroCampo};
@@ -155,10 +156,6 @@ pub async fn atualizar(
         );
     }
     Ok(Json(atualizadas))
-}
-
-fn erro_multipart(e: axum::extract::multipart::MultipartError) -> ErroApi {
-    ErroApi::validacao(vec![ErroCampo::new("multipart", e.body_text())])
 }
 
 /// Arquivo temporário apagado ao sair de escopo.

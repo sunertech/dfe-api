@@ -64,7 +64,7 @@ fn contem_palavras(q: &mut QueryBuilder<Sqlite>, coluna: &'static str, busca: &s
 }
 
 /// Protege os curingas do `LIKE`.
-pub(super) fn escapar_like(texto: &str) -> String {
+pub(crate) fn escapar_like(texto: &str) -> String {
     texto
         .replace('\\', "\\\\")
         .replace('%', "\\%")

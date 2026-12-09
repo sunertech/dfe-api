@@ -9,4 +9,5 @@ pub mod logs;
 pub mod provedor;
 pub mod rotas;
 pub mod seguranca;
+pub mod tempo;
 pub mod texto;

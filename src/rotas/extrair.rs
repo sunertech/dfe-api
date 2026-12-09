@@ -158,3 +158,11 @@ pub struct Lista<T> {
     /// Total de registros.
     pub total: i64,
 }
+
+/// Erro de um corpo `multipart` malformado ou grande demais.
+pub(super) fn erro_multipart(e: axum::extract::multipart::MultipartError) -> ErroApi {
+    if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        return ErroApi::CorpoGrande;
+    }
+    ErroApi::campo("multipart", e.body_text())
+}
