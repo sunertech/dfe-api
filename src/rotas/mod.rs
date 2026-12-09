@@ -6,8 +6,11 @@
 
 pub mod cadastros;
 pub mod comercial;
+pub mod emissao;
 pub mod emitentes;
 pub mod extrair;
+pub mod idempotencia;
+pub mod notas;
 pub mod referencia;
 pub mod sistema;
 pub mod tabelas;
@@ -53,6 +56,8 @@ pub fn router(estado: AppState) -> Router {
         .merge(emitentes::rotas())
         .merge(comercial::rotas())
         .merge(vendas::rotas())
+        .merge(emissao::rotas())
+        .merge(notas::rotas())
         .fallback(nao_encontrado)
         .layer(from_fn_with_state(estado.clone(), token::exigir_token));
 

@@ -8,9 +8,12 @@ use sqlx::SqlitePool;
 
 use crate::config::Config;
 use crate::dominio::configuracoes::{self, Configuracoes};
+use crate::dominio::contexto::{Contextos, Transporte, transporte_https};
 use crate::erro::ErroApi;
 use crate::provedor::ProvedorSqlite;
 use crate::seguranca::cripto::Cofre;
+pub use crate::travas::Trava;
+use crate::travas::Travas;
 
 /// Relógio (trocado nos testes).
 pub type Relogio = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
@@ -28,6 +31,12 @@ pub struct Estado {
     pub provedor: Arc<ProvedorSqlite>,
     /// Cifra dos segredos em repouso.
     pub cofre: Cofre,
+    /// Contextos da DFe-Lib por emitente.
+    pub contextos: Contextos,
+    /// Monta o transporte até a SEFAZ.
+    pub transporte: Transporte,
+    /// Notas e vendas em processamento.
+    pub travas: Travas,
     configuracoes: RwLock<Arc<Configuracoes>>,
     relogio: Relogio,
     /// Momento em que o servidor subiu.
@@ -48,12 +57,15 @@ impl std::fmt::Debug for Estado {
 pub struct Dependencias {
     /// Relógio.
     pub relogio: Relogio,
+    /// Transporte até a SEFAZ.
+    pub transporte: Transporte,
 }
 
 impl Default for Dependencias {
     fn default() -> Self {
         Self {
             relogio: Arc::new(Utc::now),
+            transporte: transporte_https(),
         }
     }
 }
@@ -79,6 +91,9 @@ impl Estado {
             pool,
             provedor,
             cofre,
+            contextos: Contextos::default(),
+            transporte: dependencias.transporte,
+            travas: Travas::default(),
             configuracoes: RwLock::default(),
             relogio: dependencias.relogio,
             iniciado_em: Utc::now(),
@@ -89,6 +104,11 @@ impl Estado {
     /// Agora, pelo relógio da aplicação.
     pub fn agora(&self) -> DateTime<Utc> {
         (self.relogio)()
+    }
+
+    /// Relógio da aplicação.
+    pub fn relogio(&self) -> Relogio {
+        self.relogio.clone()
     }
 
     /// Configurações de negócio em vigor.
@@ -125,11 +145,14 @@ impl Estado {
             .configuracoes
             .write()
             .unwrap_or_else(PoisonError::into_inner) = Arc::new(novas);
+        // Os tempos limite e o responsável técnico ficam no contexto.
+        self.contextos.limpar();
     }
 
     /// Os dados do emitente mudaram (cadastro, certificado, CSC): o que foi montado com eles
     /// precisa ser refeito.
     pub fn emitente_mudou(&self, _emitente_id: i64) {
+        self.contextos.limpar();
         self.preaquecer();
     }
 

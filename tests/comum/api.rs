@@ -11,6 +11,7 @@ use dfe_api::estado::{AppState, Dependencias, Estado};
 use serde_json::{Value, json};
 
 use super::referencia::banco_referencia;
+use super::sefaz::Sefaz;
 use super::{TOKEN, chamar, config, pedido, post_multipart};
 
 /// Agora dos testes: 09/12/2026 10:00 em Brasília (as tabelas de referência valem nesta data).
@@ -27,6 +28,7 @@ pub const SENHA: &str = "minhasenha";
 pub struct Api {
     pub estado: AppState,
     pub rotas: Router,
+    pub sefaz: Arc<Sefaz>,
 }
 
 impl Api {
@@ -38,16 +40,29 @@ impl Api {
     /// API com o relógio parado num instante.
     pub async fn em(dir: &Path, instante: DateTime<Utc>) -> Self {
         let pool = banco_referencia(dir).await;
+        Self::sobre(dir, pool, instante, Sefaz::nova())
+    }
+
+    /// API sobre um banco e uma SEFAZ que já existem (reiniciar o servidor, por exemplo).
+    pub fn sobre(
+        dir: &Path,
+        pool: sqlx::SqlitePool,
+        instante: DateTime<Utc>,
+        sefaz: Arc<Sefaz>,
+    ) -> Self {
+        let http = sefaz.clone();
         let estado = Estado::com(
             config(dir, &[]),
             pool,
             Dependencias {
                 relogio: Arc::new(move || instante),
+                transporte: Arc::new(move |_| Ok(http.clone())),
             },
         );
         Self {
             rotas: dfe_api::rotas::router(estado.clone()),
             estado,
+            sefaz,
         }
     }
 
@@ -76,6 +91,14 @@ impl Api {
 
     pub async fn post(&self, uri: &str, corpo: Value) -> (StatusCode, Value) {
         self.pedir(com_json(Method::POST, uri, &corpo)).await
+    }
+
+    /// `POST` com `Idempotency-Key`.
+    pub async fn post_chave(&self, uri: &str, chave: &str, corpo: Value) -> (StatusCode, Value) {
+        let mut req = com_json(Method::POST, uri, &corpo);
+        req.headers_mut()
+            .insert("idempotency-key", chave.parse().unwrap());
+        self.pedir(req).await
     }
 
     pub async fn patch(&self, uri: &str, corpo: Value) -> (StatusCode, Value) {

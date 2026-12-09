@@ -4,6 +4,10 @@ use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
+use serde_json::{Value, json};
+
+/// `Content-Type` dos erros.
+pub const TIPO_PROBLEMA: &str = "application/problem+json";
 
 /// Prefixo do campo `type` dos problemas.
 pub const TIPO_BASE: &str = "https://dfe-api.local/erros/";
@@ -50,6 +54,27 @@ pub enum ErroApi {
     /// `409`.
     #[error("{0}")]
     Conflito(String),
+    /// `409` com `Retry-After`: em andamento por outro caminho.
+    #[error("{0}")]
+    Ocupado(String),
+    /// `422`: a SEFAZ recusou a nota.
+    #[error("{motivo}")]
+    Rejeicao {
+        /// Nota.
+        nota_id: i64,
+        /// `cStat`.
+        cstat: Option<i64>,
+        /// `xMotivo`.
+        motivo: String,
+    },
+    /// `422`: o XML da nota não passou no XSD (ou na assinatura).
+    #[error("o XML da nota não passou na validação")]
+    Xsd {
+        /// Nota.
+        nota_id: i64,
+        /// Erros.
+        erros: Vec<String>,
+    },
     /// `413`: corpo maior que o limite.
     #[error("corpo maior que o limite da rota")]
     CorpoGrande,
@@ -84,6 +109,8 @@ impl ErroApi {
             Self::HostNaoPermitido => StatusCode::FORBIDDEN,
             Self::NaoEncontrado(_) => StatusCode::NOT_FOUND,
             Self::Conflito(_) => StatusCode::CONFLICT,
+            Self::Ocupado(_) => StatusCode::CONFLICT,
+            Self::Rejeicao { .. } | Self::Xsd { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             Self::CorpoGrande => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Indisponivel(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Interno(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -97,6 +124,9 @@ impl ErroApi {
             Self::HostNaoPermitido => ("host-nao-permitido", "Host não permitido"),
             Self::NaoEncontrado(_) => ("nao-encontrado", "Não encontrado"),
             Self::Conflito(_) => ("conflito", "Conflito"),
+            Self::Ocupado(_) => ("em-andamento", "Em andamento"),
+            Self::Rejeicao { .. } => ("rejeicao-sefaz", "Rejeição da SEFAZ"),
+            Self::Xsd { .. } => ("validacao-xsd", "XML inválido"),
             Self::CorpoGrande => ("corpo-grande", "Corpo grande demais"),
             Self::Indisponivel(_) => ("indisponivel", "Serviço indisponível"),
             Self::Interno(_) => ("interno", "Erro interno"),
@@ -159,49 +189,61 @@ impl From<serde_json::Error> for ErroApi {
     }
 }
 
-#[derive(Serialize)]
-struct Problema<'a> {
-    #[serde(rename = "type")]
-    tipo: String,
-    title: &'a str,
-    status: u16,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    detail: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    erros: Option<&'a [ErroCampo]>,
+impl ErroApi {
+    /// Corpo `application/problem+json`.
+    pub fn problema(&self) -> Value {
+        let (tipo, titulo) = self.tipo_e_titulo();
+        let mut corpo = json!({
+            "type": format!("{TIPO_BASE}{tipo}"),
+            "title": titulo,
+            "status": self.status().as_u16(),
+        });
+        match self {
+            Self::NaoAutorizado | Self::HostNaoPermitido => {}
+            // O detalhe de um erro interno vai só para o log.
+            Self::Interno(_) => corpo["detail"] = "Erro interno; veja o log do servidor".into(),
+            outro => corpo["detail"] = outro.to_string().into(),
+        }
+        match self {
+            Self::Validacao { erros, .. } => corpo["erros"] = json!(erros),
+            Self::Rejeicao {
+                nota_id,
+                cstat,
+                motivo,
+            } => {
+                corpo["nota_id"] = (*nota_id).into();
+                corpo["cstat"] = json!(cstat);
+                corpo["motivo"] = motivo.as_str().into();
+            }
+            Self::Xsd { nota_id, erros } => {
+                corpo["nota_id"] = (*nota_id).into();
+                corpo["erros"] = json!(erros);
+            }
+            _ => {}
+        }
+        corpo
+    }
 }
 
 impl IntoResponse for ErroApi {
     fn into_response(self) -> Response {
-        let status = self.status();
-        let (tipo, title) = self.tipo_e_titulo();
-        let detail = match &self {
-            Self::NaoAutorizado | Self::HostNaoPermitido => None,
-            Self::Interno(detalhe) => {
-                tracing::error!(erro = %detalhe, "erro interno");
-                Some("Erro interno; veja o log do servidor".to_string())
-            }
-            outro => Some(outro.to_string()),
-        };
-        let erros = match &self {
-            Self::Validacao { erros, .. } => Some(erros.as_slice()),
-            _ => None,
-        };
-        let corpo = Problema {
-            tipo: format!("{TIPO_BASE}{tipo}"),
-            title,
-            status: status.as_u16(),
-            detail,
-            erros,
-        };
-        let mut resposta = (status, Json(corpo)).into_response();
+        if let Self::Interno(detalhe) = &self {
+            tracing::error!(erro = %detalhe, "erro interno");
+        }
+        let mut resposta = (self.status(), Json(self.problema())).into_response();
         let cabecalhos = resposta.headers_mut();
         cabecalhos.insert(
             header::CONTENT_TYPE,
-            HeaderValue::from_static("application/problem+json"),
+            HeaderValue::from_static(TIPO_PROBLEMA),
         );
-        if matches!(self, Self::NaoAutorizado) {
-            cabecalhos.insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        match self {
+            Self::NaoAutorizado => {
+                cabecalhos.insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+            }
+            Self::Ocupado(_) => {
+                cabecalhos.insert(header::RETRY_AFTER, HeaderValue::from_static("2"));
+            }
+            _ => {}
         }
         resposta
     }

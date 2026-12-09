@@ -1,6 +1,11 @@
 //! Regras da API: o que ela decide entre o pedido do PDV e a DFe-Lib.
 
+pub mod avulsa;
 pub mod configuracoes;
+pub mod contexto;
+pub mod documentos;
+pub mod emissao;
 pub mod montagem;
+pub mod numeracao;
 pub mod simulacao;
 pub mod tributacao;

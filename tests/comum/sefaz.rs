@@ -1,0 +1,355 @@
+//! SEFAZ simulada: lembra o que autorizou (a consulta, os eventos e a duplicidade são
+//! coerentes com isso) e falha quando o teste manda.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use dfe::comunicacao::{ClienteHttp, ErroComunicacao, RequisicaoHttp, RespostaHttp};
+
+/// Como responder ao próximo pedido.
+#[derive(Debug, Clone)]
+pub enum Resposta {
+    /// Processa normalmente.
+    Normal,
+    /// Rejeita com `cStat` e motivo.
+    Rejeita(u16, &'static str),
+    /// Não chega à SEFAZ.
+    Conexao,
+    /// Não responde, sem ter processado.
+    Timeout,
+    /// Processa, mas a resposta se perde.
+    TimeoutProcessada,
+    /// Erro HTTP.
+    Http(u16),
+    /// Corpo que não dá para entender.
+    Lixo,
+    /// Processa depois de esperar.
+    Demora(Duration),
+}
+
+/// Serviço pedido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Servico {
+    Autorizacao,
+    Consulta,
+    Status,
+    Evento,
+    Inutilizacao,
+}
+
+#[derive(Default)]
+struct Memoria {
+    /// Chave → `protNFe`.
+    autorizadas: HashMap<String, String>,
+    /// Série/número (da chave) → chave, para a duplicidade 539.
+    numeros: HashMap<String, String>,
+    canceladas: HashSet<String>,
+    protocolo: u64,
+}
+
+pub struct Sefaz {
+    pub requisicoes: Mutex<Vec<(Servico, RequisicaoHttp)>>,
+    fila: Mutex<HashMap<Servico, VecDeque<Resposta>>>,
+    sempre: Mutex<HashMap<Servico, Resposta>>,
+    memoria: Mutex<Memoria>,
+}
+
+impl Sefaz {
+    pub fn nova() -> Arc<Self> {
+        Arc::new(Self {
+            requisicoes: Mutex::default(),
+            fila: Mutex::default(),
+            sempre: Mutex::default(),
+            memoria: Mutex::default(),
+        })
+    }
+
+    /// Responde assim ao próximo pedido do serviço (os seguintes voltam ao normal).
+    pub fn proxima(&self, servico: Servico, resposta: Resposta) {
+        self.fila
+            .lock()
+            .unwrap()
+            .entry(servico)
+            .or_default()
+            .push_back(resposta);
+    }
+
+    /// Responde assim a todos os pedidos do serviço.
+    pub fn sempre(&self, servico: Servico, resposta: Resposta) {
+        self.sempre.lock().unwrap().insert(servico, resposta);
+    }
+
+    /// Todos os serviços do mesmo jeito.
+    pub fn tudo(&self, resposta: &Resposta) {
+        for s in [
+            Servico::Autorizacao,
+            Servico::Consulta,
+            Servico::Status,
+            Servico::Evento,
+            Servico::Inutilizacao,
+        ] {
+            self.sempre(s, resposta.clone());
+        }
+    }
+
+    /// Quantos pedidos do serviço chegaram.
+    pub fn quantos(&self, servico: Servico) -> usize {
+        self.requisicoes
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(s, _)| *s == servico)
+            .count()
+    }
+
+    /// Corpo do último pedido do serviço.
+    pub fn ultimo(&self, servico: Servico) -> String {
+        self.requisicoes
+            .lock()
+            .unwrap()
+            .iter()
+            .rfind(|(s, _)| *s == servico)
+            .unwrap()
+            .1
+            .corpo
+            .clone()
+    }
+
+    /// A SEFAZ tem a nota autorizada?
+    pub fn autorizou(&self, chave: &str) -> bool {
+        self.memoria.lock().unwrap().autorizadas.contains_key(chave)
+    }
+
+    fn resposta(&self, servico: Servico) -> Resposta {
+        if let Some(r) = self
+            .fila
+            .lock()
+            .unwrap()
+            .get_mut(&servico)
+            .and_then(VecDeque::pop_front)
+        {
+            return r;
+        }
+        self.sempre
+            .lock()
+            .unwrap()
+            .get(&servico)
+            .cloned()
+            .unwrap_or(Resposta::Normal)
+    }
+
+    fn processar(&self, servico: Servico, corpo: &str) -> String {
+        let mut m = self.memoria.lock().unwrap();
+        match servico {
+            Servico::Autorizacao => autorizar(&mut m, corpo),
+            Servico::Consulta => consultar(&m, corpo),
+            Servico::Status => status(107, "Servico em Operacao"),
+            Servico::Evento => evento(&mut m, corpo, None),
+            Servico::Inutilizacao => inutilizar(&mut m, None),
+        }
+    }
+}
+
+#[async_trait]
+impl ClienteHttp for Sefaz {
+    async fn enviar(&self, r: RequisicaoHttp) -> Result<RespostaHttp, ErroComunicacao> {
+        let servico = servico(&r.corpo);
+        self.requisicoes.lock().unwrap().push((servico, r.clone()));
+        let ok = |corpo| Ok(RespostaHttp { status: 200, corpo });
+        match self.resposta(servico) {
+            Resposta::Normal => ok(self.processar(servico, &r.corpo)),
+            Resposta::Demora(tempo) => {
+                tokio::time::sleep(tempo).await;
+                ok(self.processar(servico, &r.corpo))
+            }
+            Resposta::Rejeita(cstat, motivo) => ok(match servico {
+                Servico::Autorizacao => lote(&protocolo(&r.corpo, cstat, motivo, None)),
+                Servico::Consulta => situacao(cstat, motivo, &tag(&r.corpo, "chNFe"), ""),
+                Servico::Status => status(cstat, motivo),
+                Servico::Evento => evento(
+                    &mut self.memoria.lock().unwrap(),
+                    &r.corpo,
+                    Some((cstat, motivo)),
+                ),
+                Servico::Inutilizacao => {
+                    inutilizar(&mut self.memoria.lock().unwrap(), Some((cstat, motivo)))
+                }
+            }),
+            Resposta::Conexao => Err(ErroComunicacao::Conexao("conexão recusada".into())),
+            Resposta::Timeout => Err(ErroComunicacao::Timeout),
+            Resposta::TimeoutProcessada => {
+                self.processar(servico, &r.corpo);
+                Err(ErroComunicacao::Timeout)
+            }
+            Resposta::Http(status) => Ok(RespostaHttp {
+                status,
+                corpo: "erro".into(),
+            }),
+            Resposta::Lixo => ok("<html>manutenção</html>".into()),
+        }
+    }
+}
+
+fn servico(corpo: &str) -> Servico {
+    if corpo.contains("<enviNFe") {
+        Servico::Autorizacao
+    } else if corpo.contains("<consSitNFe") {
+        Servico::Consulta
+    } else if corpo.contains("<consStatServ") {
+        Servico::Status
+    } else if corpo.contains("<envEvento") {
+        Servico::Evento
+    } else if corpo.contains("<inutNFe") {
+        Servico::Inutilizacao
+    } else {
+        panic!("serviço desconhecido: {corpo}")
+    }
+}
+
+/// Conteúdo da primeira ocorrência de uma tag simples.
+pub fn tag(xml: &str, nome: &str) -> String {
+    let Some(i) = xml.find(&format!("<{nome}>")) else {
+        return String::new();
+    };
+    let resto = &xml[i + nome.len() + 2..];
+    resto[..resto.find("</").unwrap()].to_string()
+}
+
+fn soap(retorno: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?><soap:Envelope \
+         xmlns:soap=\"http://www.w3.org/2003/05/soap-envelope\"><soap:Body><nfeResultMsg \
+         xmlns=\"http://www.portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4\">{retorno}\
+         </nfeResultMsg></soap:Body></soap:Envelope>"
+    )
+}
+
+const NS: &str = "xmlns=\"http://www.portalfiscal.inf.br/nfe\"";
+const QUANDO: &str = "<dhRecbto>2026-12-09T10:00:01-03:00</dhRecbto>";
+
+fn chave_da_nota(corpo: &str) -> String {
+    corpo.split("Id=\"NFe").nth(1).unwrap()[..44].to_string()
+}
+
+/// `protNFe` da nota do pedido.
+fn protocolo(corpo: &str, cstat: u16, motivo: &str, numero: Option<u64>) -> String {
+    let nprot = numero.map_or(String::new(), |n| format!("<nProt>{n:015}</nProt>"));
+    format!(
+        "<protNFe versao=\"4.00\"><infProt><tpAmb>2</tpAmb><verAplic>TESTE</verAplic>\
+         <chNFe>{}</chNFe>{QUANDO}{nprot}<digVal>{}</digVal><cStat>{cstat}</cStat>\
+         <xMotivo>{motivo}</xMotivo></infProt></protNFe>",
+        chave_da_nota(corpo),
+        tag(corpo, "DigestValue")
+    )
+}
+
+fn lote(prot: &str) -> String {
+    soap(&format!(
+        "<retEnviNFe {NS} versao=\"4.00\"><tpAmb>2</tpAmb><verAplic>TESTE</verAplic>\
+         <cStat>104</cStat><xMotivo>Lote processado</xMotivo><cUF>41</cUF>{QUANDO}{prot}\
+         </retEnviNFe>"
+    ))
+}
+
+fn autorizar(m: &mut Memoria, corpo: &str) -> String {
+    let chave = chave_da_nota(corpo);
+    if m.autorizadas.contains_key(&chave) {
+        return lote(&protocolo(corpo, 204, "Duplicidade de NF-e", None));
+    }
+    // cUF + CNPJ + modelo + série + número, sem a data, o tpEmis e o cNF.
+    let numero = format!("{}{}", &chave[..2], &chave[6..34]);
+    if let Some(outra) = m.numeros.get(&numero) {
+        let motivo =
+            format!("Duplicidade de NF-e com diferenca na Chave de Acesso [chNFe:{outra}]");
+        return lote(&protocolo(corpo, 539, &motivo, None));
+    }
+    m.protocolo += 1;
+    let prot = protocolo(
+        corpo,
+        100,
+        "Autorizado o uso da NF-e",
+        Some(141_260_000_000_000 + m.protocolo),
+    );
+    m.numeros.insert(numero, chave.clone());
+    m.autorizadas.insert(chave, prot.clone());
+    lote(&prot)
+}
+
+fn situacao(cstat: u16, motivo: &str, chave: &str, prot: &str) -> String {
+    soap(&format!(
+        "<retConsSitNFe {NS} versao=\"4.00\"><tpAmb>2</tpAmb><verAplic>TESTE</verAplic>\
+         <cStat>{cstat}</cStat><xMotivo>{motivo}</xMotivo><cUF>41</cUF>{QUANDO}\
+         <chNFe>{chave}</chNFe>{prot}</retConsSitNFe>"
+    ))
+}
+
+fn consultar(m: &Memoria, corpo: &str) -> String {
+    let chave = tag(corpo, "chNFe");
+    match m.autorizadas.get(&chave) {
+        None => situacao(217, "NF-e nao consta na base de dados da SEFAZ", &chave, ""),
+        Some(p) if m.canceladas.contains(&chave) => {
+            situacao(101, "Cancelamento de NF-e homologado", &chave, p)
+        }
+        Some(p) => situacao(100, "Autorizado o uso da NF-e", &chave, p),
+    }
+}
+
+fn status(cstat: u16, motivo: &str) -> String {
+    soap(&format!(
+        "<retConsStatServ {NS} versao=\"4.00\"><tpAmb>2</tpAmb><verAplic>TESTE</verAplic>\
+         <cStat>{cstat}</cStat><xMotivo>{motivo}</xMotivo><cUF>41</cUF>{QUANDO}<tMed>1</tMed>\
+         </retConsStatServ>"
+    ))
+}
+
+fn evento(m: &mut Memoria, corpo: &str, recusa: Option<(u16, &str)>) -> String {
+    let campo = |nome: &str| tag(corpo, nome);
+    let chave = campo("chNFe");
+    let tipo = campo("tpEvento");
+    let (cstat, motivo) = match recusa {
+        Some(r) => r,
+        None if !m.autorizadas.contains_key(&chave) => (494, "Chave de Acesso inexistente"),
+        None if m.canceladas.contains(&chave) => (573, "Duplicidade de evento"),
+        None => (135, "Evento registrado e vinculado a NF-e"),
+    };
+    let nprot = if cstat == 135 {
+        m.protocolo += 1;
+        if matches!(tipo.as_str(), "110111" | "110112") {
+            m.canceladas.insert(chave.clone());
+        }
+        format!("<nProt>{:015}</nProt>", 141_260_000_000_000 + m.protocolo)
+    } else {
+        String::new()
+    };
+    soap(&format!(
+        "<retEnvEvento {NS} versao=\"1.00\"><idLote>{}</idLote><tpAmb>2</tpAmb>\
+         <verAplic>TESTE</verAplic><cOrgao>{}</cOrgao><cStat>128</cStat>\
+         <xMotivo>Lote de Evento Processado</xMotivo><retEvento versao=\"1.00\"><infEvento>\
+         <tpAmb>2</tpAmb><verAplic>TESTE</verAplic><cOrgao>{}</cOrgao><cStat>{cstat}</cStat>\
+         <xMotivo>{motivo}</xMotivo><chNFe>{chave}</chNFe><tpEvento>{tipo}</tpEvento>\
+         <xEvento>Evento</xEvento><nSeqEvento>{}</nSeqEvento>\
+         <dhRegEvento>2026-12-09T10:00:02-03:00</dhRegEvento>{nprot}</infEvento></retEvento>\
+         </retEnvEvento>",
+        campo("idLote"),
+        campo("cOrgao"),
+        campo("cOrgao"),
+        campo("nSeqEvento"),
+    ))
+}
+
+fn inutilizar(m: &mut Memoria, recusa: Option<(u16, &str)>) -> String {
+    let (cstat, motivo) = recusa.unwrap_or((102, "Inutilizacao de numero homologado"));
+    let nprot = if cstat == 102 {
+        m.protocolo += 1;
+        format!("<nProt>{:015}</nProt>", 141_260_000_000_000 + m.protocolo)
+    } else {
+        String::new()
+    };
+    soap(&format!(
+        "<retInutNFe {NS} versao=\"4.00\"><infInut><tpAmb>2</tpAmb><verAplic>TESTE</verAplic>\
+         <cStat>{cstat}</cStat><xMotivo>{motivo}</xMotivo><cUF>41</cUF>{QUANDO}{nprot}</infInut>\
+         </retInutNFe>"
+    ))
+}

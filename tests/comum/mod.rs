@@ -6,6 +6,7 @@
 pub mod api;
 pub mod loja;
 pub mod referencia;
+pub mod sefaz;
 
 use std::collections::HashMap;
 use std::path::Path;

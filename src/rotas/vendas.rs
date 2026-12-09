@@ -7,9 +7,10 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
 use super::extrair::{Consulta, Corpo, Id, Lista, Paginacao};
+use crate::db::repositorio::notas::{self, Nota};
 use crate::db::repositorio::validacao::Erros;
 use crate::db::repositorio::vendas::{
-    self, AlteracaoItem, AlteracaoVenda, EstadoVenda, FiltroVendas, ItemVenda, NovaVenda, NovoItem,
+    self, AlteracaoItem, AlteracaoVenda, EstadoVenda, FiltroVendas, ItemVenda, NovoItem,
     NovoPagamento, PagamentoVenda, Venda, VendaCompleta,
 };
 use crate::erro::ErroApi;
@@ -19,7 +20,7 @@ use crate::tempo::Instante;
 /// Rotas.
 pub fn rotas() -> Router<AppState> {
     Router::new()
-        .route("/v1/vendas", get(listar).post(criar))
+        .route("/v1/vendas", get(listar).post(super::emissao::criar_venda))
         .route("/v1/vendas/{id}", get(detalhar).patch(alterar))
         .route("/v1/vendas/{id}/itens", post(acrescentar_item))
         .route(
@@ -44,23 +45,22 @@ async fn listar(
         .map(Json)
 }
 
-/// Venda com itens e pagamentos, como as rotas respondem.
-async fn responder(estado: &AppState, id: i64) -> Result<Json<VendaCompleta>, ErroApi> {
-    vendas::completa(&estado.pool, id).await.map(Json)
+/// Venda como as rotas respondem.
+#[derive(Serialize)]
+struct Detalhe {
+    #[serde(flatten)]
+    venda: VendaCompleta,
+    notas: Vec<Nota>,
 }
 
-async fn criar(
-    State(estado): State<AppState>,
-    Corpo(nova): Corpo<NovaVenda>,
-) -> Result<(StatusCode, Json<VendaCompleta>), ErroApi> {
-    let id = vendas::criar(&estado, nova).await?;
-    Ok((StatusCode::CREATED, responder(&estado, id).await?))
+async fn responder(estado: &AppState, id: i64) -> Result<Json<Detalhe>, ErroApi> {
+    Ok(Json(Detalhe {
+        venda: vendas::completa(&estado.pool, id).await?,
+        notas: notas::da_venda(&estado.pool, id).await?,
+    }))
 }
 
-async fn detalhar(
-    State(estado): State<AppState>,
-    Id(id): Id,
-) -> Result<Json<VendaCompleta>, ErroApi> {
+async fn detalhar(State(estado): State<AppState>, Id(id): Id) -> Result<Json<Detalhe>, ErroApi> {
     responder(&estado, id).await
 }
 
@@ -68,7 +68,7 @@ async fn alterar(
     State(estado): State<AppState>,
     Id(id): Id,
     Corpo(alteracao): Corpo<AlteracaoVenda>,
-) -> Result<Json<VendaCompleta>, ErroApi> {
+) -> Result<Json<Detalhe>, ErroApi> {
     vendas::alterar(&estado, id, alteracao).await?;
     responder(&estado, id).await
 }

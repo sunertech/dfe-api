@@ -46,7 +46,9 @@ async fn venda_soma_itens_pagamentos_e_troco() {
     assert_eq!(v["troco"], "2.99");
     assert_eq!(v["pagamentos"][1]["bandeira"], "01");
     let uri = format!("/v1/vendas/{}", v["id"]);
-    assert_eq!(l.api.get(&uri).await.1, v);
+    let (_, detalhe) = l.api.get(&uri).await;
+    assert_eq!(detalhe["notas"], json!([]));
+    assert_eq!(detalhe["itens"], v["itens"]);
 }
 
 #[tokio::test]
