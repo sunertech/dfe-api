@@ -436,3 +436,4 @@ Tomadas. As pendentes estão em [`decisoes-em-aberto.md`](decisoes-em-aberto.md)
 - **A8** NFS-e depois da NFC-e/NF-e (fase F9).
 - **A9** Notificações em tempo real via SSE (`GET /v1/notificacoes`).
 - **A17** Compressão **gzip nível 6, sem dicionário**: universal, legível por qualquer sistema direto do banco. O zstd só compensaria com dicionário por emitente (~90% contra ~54%, medição no [`storage.md`](storage.md)), que foi descartado.
+- **A18** URLs de QR Code e de consulta da NFC-e **por UF**: a DFe-Lib pede `UrlQrCode` e `UrlConsultaChave` com `Orgao::Uf(uf)` do emitente, nunca com o autorizador (as UFs atendidas pela SVRS têm URLs próprias). O banco guarda essas URLs com órgão = sigla da UF. Corrigido na Lib (commit `7cb41fa`).
