@@ -59,6 +59,8 @@ async fn consultar_status(
 /// Chama os workers agora, sem esperar por eles.
 async fn sincronizar(State(estado): State<AppState>) -> StatusCode {
     estado.sinais.sincronizador.notify_one();
+    estado.sinais.reconciliador.notify_one();
+    estado.sinais.fila.notify_one();
     StatusCode::ACCEPTED
 }
 

@@ -177,6 +177,7 @@ DFe-API/
 │   ├── vendas.rs
 │   ├── emissao.rs                  # inclui o cupom em linhas na resposta e a numeração concorrente
 │   ├── reemissao.rs
+│   ├── sincronizacao.rs            # transmissão das pendentes, monitor da SEFAZ, retomada depois de queda
 │   ├── contingencia.rs
 │   └── reconciliacao.rs
 └── storage/                        # criado em runtime (fora do git); raiz configurável
@@ -289,9 +290,13 @@ Para cada nota `incerta`, consulta pela chave (`consultar_situacao`):
 |---|---|---|
 | Autorizada | sim | Espera a substituta ser autorizada → evento **110112 (cancelamento por substituição)** na original → `substituida` |
 | Autorizada | não | `autorizada` (só faltava o protocolo) → notificação SSE `nota.autorizada` |
-| Inexistente (217) | sim | **Inutiliza** o número da original → `inutilizada` |
+| Inexistente (217) | sim | Espera 5 min (a SEFAZ pode estar atrasada), consulta de novo e **inutiliza** o número da original → `inutilizada` |
 | Inexistente (217) | não | Retransmite o mesmo XML validado |
-| Falha de comunicação | — | Mantém `incerta`, backoff exponencial |
+| Falha de comunicação | — | Mantém `incerta`, backoff exponencial (30 s a 1 h); alerta `nota_incerta` na 5ª tentativa |
+
+A consulta, o 110112 e a inutilização são tarefas da fila (§8), visíveis em `/v1/tarefas`. O reconciliador só cria as que faltam. Se a SEFAZ recusar o 110112 ou a inutilização, a tarefa fica `falhou`, com alerta crítico: alguém precisa decidir.
+
+Duplicidade com **outra** chave (539) não se resolve consultando: a nota fica `rejeitada`, com alerta crítico `numero_duplicado`.
 
 ### 7.5 NF-e (55)
 
@@ -406,7 +411,7 @@ Desligamento gracioso: termina a tarefa em andamento e grava o estado antes de s
 | F2 | ✅ | `ProvedorSqlite` com cache | E2 (traits) | Testes do Provedor contra o banco inicial (UF, município, endpoint, cClassTrib, alíquotas, NCM) e do cache (§10) |
 | F3 | ✅ | Emissor e cadastros: emitentes, certificados (cifrados), séries, caixas, clientes, produtos, perfis tributários, formas | — | CRUDs completos; upload de `.pfx` valida titular/validade |
 | F4 | ✅ | Vendas + emissão NFC-e normal + cupom (linhas, dados, PDF) | E5, E6 (cupom) | Venda finalizada e autorizada em homologação com o cupom em linhas na resposta; numeração concorrente sem buracos nem duplicatas |
-| F5 |  | Contingência, sincronizador, reconciliador, monitor | E6 | Testes com SEFAZ simulada: não chegou / timeout / duplicidade / 217 / 110112 |
+| F5 | ✅ | Contingência, sincronizador, reconciliador, monitor | E6 | Testes com SEFAZ simulada: não chegou / timeout / duplicidade / 217 / 110112 |
 | F6 |  | Notificações SSE e alertas | — | PDV de teste recebe `nota.autorizada` de nota que estava em contingência |
 | F7 |  | Eventos (cancelamento), inutilização, exportação, relatórios | E5 | Cancelamento, inutilização e ZIP do contador |
 | F8 |  | NF-e 55 (SVC, CC-e, DANFE PDF) | E7 | Venda a CNPJ e devolução autorizadas |

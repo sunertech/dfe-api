@@ -3,6 +3,7 @@
 //! Cada worker tem um `ciclo`, que os testes chamam direto, e um laço que o repete no
 //! intervalo configurado (ou antes, quando alguém avisa).
 
+pub mod fila;
 pub mod monitor_sefaz;
 pub mod sincronizador;
 
@@ -13,7 +14,9 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
 
 use crate::db::repositorio::notas::{self, Mudanca, Situacao, TipoEmissao};
+use crate::db::repositorio::tarefas;
 use crate::dominio::configuracoes::Configuracoes;
+use crate::dominio::reconciliacao;
 use crate::erro::ErroApi;
 use crate::estado::AppState;
 
@@ -38,6 +41,30 @@ pub fn iniciar(estado: &AppState) -> Workers {
         move || {
             let e = e.clone();
             async move { sincronizador::ciclo(&e).await.map(|_| ()) }
+        },
+    ));
+    let e = estado.clone();
+    lacos.spawn(laco(
+        estado.clone(),
+        parada.clone(),
+        "reconciliador",
+        |c| Duration::from_secs(c.intervalo_reconciliacao_s),
+        |e| &e.sinais.reconciliador,
+        move || {
+            let e = e.clone();
+            async move { reconciliacao::agendar(&e).await }
+        },
+    ));
+    let e = estado.clone();
+    lacos.spawn(laco(
+        estado.clone(),
+        parada.clone(),
+        "fila",
+        |_| Duration::from_secs(1),
+        |e| &e.sinais.fila,
+        move || {
+            let e = e.clone();
+            async move { fila::ciclo(&e).await.map(|_| ()) }
         },
     ));
     let e = estado.clone();
@@ -93,6 +120,7 @@ async fn laco<F, Fut>(
 
 /// Retoma o que o processo anterior deixou pela metade (na subida, antes dos workers).
 pub async fn retomar(estado: &AppState) -> Result<(), ErroApi> {
+    tarefas::liberar_interrompidas(&estado.pool).await?;
     for nota in notas::por_situacao(&estado.pool, &[Situacao::Transmitindo]).await? {
         // Não se sabe se a SEFAZ recebeu.
         let para = if nota.tipo_emissao == TipoEmissao::Offline {

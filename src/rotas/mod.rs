@@ -15,6 +15,7 @@ pub mod referencia;
 pub mod sefaz;
 pub mod sistema;
 pub mod tabelas;
+pub mod tarefas;
 pub mod vendas;
 
 use std::time::Duration;
@@ -60,6 +61,7 @@ pub fn router(estado: AppState) -> Router {
         .merge(emissao::rotas())
         .merge(notas::rotas())
         .merge(sefaz::rotas())
+        .merge(tarefas::rotas())
         .fallback(nao_encontrado)
         .layer(from_fn_with_state(estado.clone(), token::exigir_token));
 

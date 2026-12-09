@@ -9,10 +9,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::extrair::{Consulta, Id, Lista, Paginacao};
+use crate::db::repositorio::eventos::{self, EventoFiscal};
 use crate::db::repositorio::notas::{self, Dono, FiltroNotas, Historico, Nota, Situacao, TipoXml};
 use crate::db::repositorio::vendas;
 use crate::dominio::configuracoes::FormatoCupom;
-use crate::dominio::{contingencia, documentos, reemissao};
+use crate::dominio::{contingencia, documentos, reconciliacao, reemissao};
 use crate::erro::ErroApi;
 use crate::estado::AppState;
 use crate::tempo::Instante;
@@ -30,6 +31,8 @@ pub fn rotas() -> Router<AppState> {
         .route("/v1/notas/{id}/payload", get(payload))
         .route("/v1/notas/{id}/descartar", post(descartar))
         .route("/v1/notas/{id}/transmitir", post(transmitir))
+        .route("/v1/notas/{id}/consultar", post(consultar))
+        .route("/v1/notas/{id}/eventos", get(eventos_da_nota))
         .route("/v1/notas/pendentes", get(pendentes))
         .route("/v1/vendas/{id}/comprovante", get(comprovante))
 }
@@ -73,6 +76,26 @@ async fn transmitir(
         .map_err(|e| ErroApi::Interno(e.to_string()))??
         .ok_or_else(|| ErroApi::Ocupado(format!("a nota {id} está sendo processada")))?;
     responder(&estado, id).await
+}
+
+/// Consulta a nota na SEFAZ e acerta a situação local.
+async fn consultar(
+    State(estado): State<AppState>,
+    Id(id): Id,
+) -> Result<Json<reconciliacao::Consulta>, ErroApi> {
+    let e = estado.clone();
+    tokio::spawn(async move { reconciliacao::consultar(&e, id).await })
+        .await
+        .map_err(|e| ErroApi::Interno(e.to_string()))?
+        .map(Json)
+}
+
+async fn eventos_da_nota(
+    State(estado): State<AppState>,
+    Id(id): Id,
+) -> Result<Json<Vec<EventoFiscal>>, ErroApi> {
+    notas::nota(&estado.pool, id).await?;
+    eventos::da_nota(&estado.pool, id).await.map(Json)
 }
 
 /// Situação da nota depois de falar com a SEFAZ: `200` resolvida, `202` ainda pendente,

@@ -60,6 +60,10 @@ impl std::fmt::Debug for Estado {
 pub struct Sinais {
     /// Há nota a transmitir.
     pub sincronizador: Notify,
+    /// Há tarefa na fila.
+    pub fila: Notify,
+    /// Há nota a reconciliar.
+    pub reconciliador: Notify,
     /// Vale consultar a SEFAZ.
     pub monitor: Notify,
 }

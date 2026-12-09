@@ -46,6 +46,8 @@ struct Memoria {
     /// Série/número (da chave) → chave, para a duplicidade 539.
     numeros: HashMap<String, String>,
     canceladas: HashSet<String>,
+    /// Chave → `procEventoNFe` dos eventos registrados.
+    eventos: HashMap<String, Vec<String>>,
     protocolo: u64,
 }
 
@@ -120,6 +122,30 @@ impl Sefaz {
     /// A SEFAZ tem a nota autorizada?
     pub fn autorizou(&self, chave: &str) -> bool {
         self.memoria.lock().unwrap().autorizadas.contains_key(chave)
+    }
+
+    /// Processa agora o primeiro pedido de autorização (que tinha ficado sem resposta).
+    pub fn processar_atrasada(&self) {
+        let corpo = self
+            .requisicoes
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(s, _)| *s == Servico::Autorizacao)
+            .unwrap()
+            .1
+            .corpo
+            .clone();
+        self.processar(Servico::Autorizacao, &corpo);
+    }
+
+    /// Cancela a nota sem passar pela API.
+    pub fn cancelar_por_fora(&self, chave: &str) {
+        self.memoria
+            .lock()
+            .unwrap()
+            .canceladas
+            .insert(chave.to_string());
     }
 
     fn resposta(&self, servico: Servico) -> Resposta {
@@ -287,12 +313,21 @@ fn situacao(cstat: u16, motivo: &str, chave: &str, prot: &str) -> String {
 
 fn consultar(m: &Memoria, corpo: &str) -> String {
     let chave = tag(corpo, "chNFe");
+    let eventos = m
+        .eventos
+        .get(&chave)
+        .map(|e| e.concat())
+        .unwrap_or_default();
     match m.autorizadas.get(&chave) {
         None => situacao(217, "NF-e nao consta na base de dados da SEFAZ", &chave, ""),
         Some(p) if m.canceladas.contains(&chave) => {
-            situacao(101, "Cancelamento de NF-e homologado", &chave, p)
+            let trechos = format!("{p}{eventos}");
+            situacao(101, "Cancelamento de NF-e homologado", &chave, &trechos)
         }
-        Some(p) => situacao(100, "Autorizado o uso da NF-e", &chave, p),
+        Some(p) => {
+            let trechos = format!("{p}{eventos}");
+            situacao(100, "Autorizado o uso da NF-e", &chave, &trechos)
+        }
     }
 }
 
@@ -311,7 +346,14 @@ fn evento(m: &mut Memoria, corpo: &str, recusa: Option<(u16, &str)>) -> String {
     let (cstat, motivo) = match recusa {
         Some(r) => r,
         None if !m.autorizadas.contains_key(&chave) => (494, "Chave de Acesso inexistente"),
-        None if m.canceladas.contains(&chave) => (573, "Duplicidade de evento"),
+        None if m.eventos.get(&chave).is_some_and(|e| {
+            let sequencia = format!("<nSeqEvento>{}</nSeqEvento>", campo("nSeqEvento"));
+            e.iter()
+                .any(|x| x.contains(&format!("<tpEvento>{tipo}<")) && x.contains(&sequencia))
+        }) =>
+        {
+            (573, "Duplicidade de evento")
+        }
         None => (135, "Evento registrado e vinculado a NF-e"),
     };
     let nprot = if cstat == 135 {
@@ -323,19 +365,30 @@ fn evento(m: &mut Memoria, corpo: &str, recusa: Option<(u16, &str)>) -> String {
     } else {
         String::new()
     };
-    soap(&format!(
-        "<retEnvEvento {NS} versao=\"1.00\"><idLote>{}</idLote><tpAmb>2</tpAmb>\
-         <verAplic>TESTE</verAplic><cOrgao>{}</cOrgao><cStat>128</cStat>\
-         <xMotivo>Lote de Evento Processado</xMotivo><retEvento versao=\"1.00\"><infEvento>\
+    let ret = format!(
+        "<retEvento versao=\"1.00\"><infEvento>\
          <tpAmb>2</tpAmb><verAplic>TESTE</verAplic><cOrgao>{}</cOrgao><cStat>{cstat}</cStat>\
          <xMotivo>{motivo}</xMotivo><chNFe>{chave}</chNFe><tpEvento>{tipo}</tpEvento>\
          <xEvento>Evento</xEvento><nSeqEvento>{}</nSeqEvento>\
-         <dhRegEvento>2026-12-09T10:00:02-03:00</dhRegEvento>{nprot}</infEvento></retEvento>\
-         </retEnvEvento>",
-        campo("idLote"),
-        campo("cOrgao"),
+         <dhRegEvento>2026-12-09T10:00:02-03:00</dhRegEvento>{nprot}</infEvento></retEvento>",
         campo("cOrgao"),
         campo("nSeqEvento"),
+    );
+    if cstat == 135 {
+        let inicio = corpo.find("<evento ").unwrap();
+        let fim = corpo.find("</evento>").unwrap() + "</evento>".len();
+        let proc = format!(
+            "<procEventoNFe {NS} versao=\"1.00\">{}{ret}</procEventoNFe>",
+            &corpo[inicio..fim]
+        );
+        m.eventos.entry(chave).or_default().push(proc);
+    }
+    soap(&format!(
+        "<retEnvEvento {NS} versao=\"1.00\"><idLote>{}</idLote><tpAmb>2</tpAmb>\
+         <verAplic>TESTE</verAplic><cOrgao>{}</cOrgao><cStat>128</cStat>\
+         <xMotivo>Lote de Evento Processado</xMotivo>{ret}</retEnvEvento>",
+        campo("idLote"),
+        campo("cOrgao"),
     ))
 }
 

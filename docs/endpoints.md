@@ -148,7 +148,7 @@ CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&arquivados=&pagina=`, 
 | GET | `/v1/notas/{id}/eventos` | Eventos fiscais da nota |
 | POST | `/v1/notas/{id}/enviar-email` | *(fora do v1)* `{para}` com XML + PDF (cupom 80 mm na NFC-e, DANFE A4 na NF-e) |
 | POST | `/v1/notas/{id}/transmitir` | Transmite agora (`criada`, `assinada` ou `contingencia`), mesmo com contingência aberta → `200` autorizada, `202` ainda sem resposta, `422` recusada |
-| POST | `/v1/notas/{id}/consultar` | Consulta na SEFAZ e reconcilia a situação local |
+| POST | `/v1/notas/{id}/consultar` | Consulta na SEFAZ e acerta a situação local → `{nota, sefaz: {situacao, cstat, motivo}}`, `situacao` ∈ `autorizada`, `cancelada`, `denegada`, `inexistente`, `outra` |
 | POST | `/v1/notas/{id}/reemitir` **[I]** | Nota `rejeitada`: `{correcoes?, remontar?}` e reenvia com **o mesmo número**. `correcoes` é um *merge patch* sobre o `/payload` (modelo, série, número, código e emissão não mudam); `remontar: true` refaz a nota a partir da venda, com o cadastro de hoje. Aceita as opções do cupom e responde como a emissão. Correção inválida → `400`, sem mudar a nota |
 | POST | `/v1/notas/{id}/descartar` | Nota `rejeitada`/`criada`/`assinada`, nunca autorizada: abandona, libera a venda para outra nota e agenda inutilização do número |
 | POST | `/v1/notas/{id}/cancelar` **[I]** | `{justificativa}` (15–255 caracteres): evento 110111 |
@@ -179,7 +179,7 @@ CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&arquivados=&pagina=`, 
 
 | Método | Rota | Descrição |
 |---|---|---|
-| GET | `/v1/tarefas` | `?estado=pendente&tipo=` |
+| GET | `/v1/tarefas` | `?estado=pendente&tipo=&nota_id=` |
 | GET | `/v1/tarefas/{id}` | |
 | POST | `/v1/tarefas/{id}/reexecutar` | Zera o backoff e agenda agora |
 | POST | `/v1/tarefas/{id}/cancelar` | Cancela a tarefa (não desfaz efeitos já ocorridos) |

@@ -464,6 +464,8 @@ pub async fn concluir_envio(
     if let Envio::Respondido(situacao) = envio {
         avisar(estado, id, situacao).await?;
     }
+    // Pode haver o que consultar (incerta) ou substituir (autorizada).
+    estado.sinais.reconciliador.notify_one();
     Ok(envio)
 }
 
