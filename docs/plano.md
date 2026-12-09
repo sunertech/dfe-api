@@ -6,6 +6,8 @@
 > - [`plano.md`](plano.md): arquitetura, configuração, segurança, fluxos, workers, etapas e decisões (este arquivo)
 > - [`banco.md`](banco.md): esquema SQLite (melhoria do `notavarejo` + tabelas que a Lib pede)
 > - [`endpoints.md`](endpoints.md): todos os endpoints (desenho, sem implementação)
+> - [`storage.md`](storage.md): compressão e dimensionamento dos XMLs (medidos)
+> - [`decisoes-em-aberto.md`](decisoes-em-aberto.md): decisões pendentes (A10 em diante). Quando uma for decidida, vai para o §11 com o mesmo número
 
 > **Nota regulatória (2026):** SAT (SP) e MF-e (CE) foram encerrados em jan/2026. A **NFC-e (65)** é o padrão nacional e tem **contingência off-line nativa (`tpEmis = 9`)**: assina localmente, entrega o cupom com QR Code e transmite depois.
 
@@ -13,11 +15,12 @@
 
 ## 1. Objetivo
 
-Binário único (`dfe-api`) rodando em `127.0.0.1` na máquina do caixa ou no servidor local do restaurante:
+Binário `dfe-api`, acompanhado do **banco inicial** (§7.10), rodando em `127.0.0.1` na máquina do caixa ou no servidor local do restaurante:
 
 - expõe a DFe-Lib para o PDV/ERP via **HTTP local autenticado por token**;
-- mantém **cadastros, vendas, numeração, notas, eventos, XMLs** em **SQLite**;
-- implementa o **`Provedor`** da Lib (IBGE, webservices, IBPT, cClassTrib, alíquotas IBS/CBS) sobre o SQLite;
+- mantém **cadastros, vendas, numeração, notas, eventos, XMLs** em **SQLite**, com os XMLs comprimidos em gzip (§7.12);
+- sobe com as **tabelas de referência já importadas** (IBGE, webservices, IBPT, cClassTrib, alíquotas, **NCM**…): a primeira execução não importa nada;
+- implementa o **`Provedor`** da Lib (IBGE, webservices, IBPT, cClassTrib, alíquotas IBS/CBS) sobre o SQLite, com **cache em memória de tamanho limitado** (§7.11), porque a Lib consulta quase sempre os mesmos dados;
 - opera **100% independente da nuvem**, com fila de contingência e retransmissão automática;
 - entrega ao PDV o **cupom NFC-e em linhas já formatadas** (JSON com alinhamento, estilo e tipo de linha, na largura da impressora do caixa), o cupom em **dados** (JSON) e em **PDF** (e-mail), e o **DANFE NF-e em PDF**. **Não imprime e não gera ESC/POS**: o PDV só traduz as linhas para a impressora, fora destes projetos.
 
@@ -26,7 +29,8 @@ Binário único (`dfe-api`) rodando em `127.0.0.1` na máquina do caixa ou no se
 | Assunto | DFe-Lib | DFe-API | Fora (PDV/renderizador) |
 |---|---|---|---|
 | Entidades, cálculo, XML, assinatura, **XSD**, transmissão | ✔ | — | — |
-| IBGE, URLs, IBPT, cClassTrib, alíquotas | pede (trait) | **guarda e responde** (SQLite) | — |
+| IBGE, URLs, IBPT, cClassTrib, alíquotas | pede (trait) | **guarda e responde** (SQLite + cache) | — |
+| Tabela NCM | — (validação antes de emitir: A12) | guarda, valida no cadastro de produto, busca | — |
 | Numeração série/número | — | ✔ (transacional) | — |
 | Estados da nota, XMLs, eventos, histórico | — | ✔ | — |
 | Detectar falha de comunicação | ✔ (classifica o erro) | decide a **política** de contingência | — |
@@ -44,11 +48,13 @@ Binário único (`dfe-api`) rodando em `127.0.0.1` na máquina do caixa ou no se
 |---|---|
 | HTTP | `axum`, `tokio`, `tower-http` (trace, limite de corpo, timeout, CORS) |
 | Banco | `sqlx` (sqlite, migrate, macros), modo WAL |
+| Cache | `moka` (`future::Cache`, limite em bytes) para o `Provedor` |
+| Compressão | `flate2` (gzip nível 6, Rust puro) para XMLs e comunicações (A17) |
 | Config | `dotenvy` |
 | Serialização | `serde`, `serde_json`, `rust_decimal` (valores como **string** no JSON) |
 | Logs | `tracing`, `tracing-subscriber`, `tracing-appender` (rotação diária em `storage/logs`) |
 | Segurança | `subtle` (comparação em tempo constante), `aes-gcm` (segredos em repouso), `rand` |
-| Utilidades | `uuid`, `zip` (exportação), `flate2` (XML comprimido) |
+| Utilidades | `uuid`, `zip` (exportação) |
 | Serviço Windows | `windows-service` |
 | Fiscal | `dfe = { path = "../DFe-Lib", features = ["nfce", "nfe", "danfe-pdf"] }` (traz a libxml2 para o XSD) |
 
@@ -65,26 +71,30 @@ DFe-API/
 ├── docs/
 │   ├── plano.md
 │   ├── banco.md
-│   └── endpoints.md
+│   ├── endpoints.md
+│   ├── storage.md
+│   └── decisoes-em-aberto.md
 ├── migrations/                     # sqlx migrate, embutidas no binário
-│   ├── 0001_referencia.sql         # ufs, municipios, paises, cfops, webservices, ibpt, cclass_trib, aliquotas_ibscbs…
+│   ├── 0001_referencia.sql         # ufs, municipios, paises, cfops, ncms, webservices, ibpt, cclass_trib, aliquotas_ibscbs…
 │   ├── 0002_emissor.sql            # emitentes, certificados, series, caixas, autorizados_xml
 │   ├── 0003_cadastros.sql          # clientes, enderecos, unidades, perfis_tributarios, produtos, formas_pagamento, servicos
 │   ├── 0004_vendas.sql             # vendas, venda_itens, venda_pagamentos
 │   ├── 0005_fiscal.sql             # contingencias, notas, nota_itens, notas_historico, eventos_fiscais, inutilizacoes, xmls
 │   └── 0006_operacao.sql           # configuracoes, tarefas, idempotencias, comunicacoes, sefaz_status, alertas
-├── dados/                          # cargas iniciais versionadas (importadas na 1ª execução e via /v1/tabelas/{t}/importar)
+├── dados/                          # fonte versionada do banco inicial (`preparar-banco`, §7.10); não vai no pacote de instalação
 │   ├── ufs.csv
 │   ├── municipios.csv              # IBGE
 │   ├── paises.csv                  # BACEN
 │   ├── cfops.csv
+│   ├── ncm.json                    # JSON oficial do Siscomex (Tabela_NCM_Vigente_AAAAMMDD.json)
 │   ├── webservices.csv             # Portal NF-e / Sefin Nacional (mesma origem do servicos.json do dfe)
 │   ├── cclass_trib.csv             # tabela oficial cClassTrib (RTC)
 │   ├── aliquotas_ibscbs.csv        # 2026: CBS 0,9% / IBS 0,1%
 │   ├── servicos_nacionais.csv      # lista nacional de serviços (NFS-e)
 │   └── ibpt/                       # CSV oficial por UF (De Olho no Imposto)
 ├── src/
-│   ├── main.rs                     # CLI: servir | migrar | gerar-token | gerar-chave | importar <tabela> <arquivo> | instalar-servico
+│   ├── main.rs                     # CLI: servir | migrar | preparar-banco | atualizar-referencia <arquivo.db>
+│   │                               #      | gerar-token | gerar-chave | importar <tabela> <arquivo> | instalar-servico
 │   ├── config.rs                   # lê e valida o .env
 │   ├── estado.rs                   # AppState: pool, Contexto da Lib por emitente, canais dos workers, canal SSE
 │   ├── erro.rs                     # ErroApi → application/problem+json
@@ -94,11 +104,14 @@ DFe-API/
 │   │   ├── host.rs                 # valida o Host (anti DNS-rebinding)
 │   │   └── cripto.rs               # AES-256-GCM para certificado, senha, CSC, CSRT
 │   ├── db/
-│   │   ├── mod.rs                  # pool, PRAGMAs, migrações, seed
+│   │   ├── mod.rs                  # pool, PRAGMAs, migrações
+│   │   ├── inicial.rs              # gera o banco inicial, copia na 1ª execução, atualiza por pacote
+│   │   ├── compressao.rs           # gzip com limite de tamanho na leitura
 │   │   ├── escala.rs               # Escala4 (INTEGER) ⇄ Decimal
 │   │   └── repositorio/            # um arquivo por agregado: emitentes, series, produtos, vendas, notas, eventos…
 │   ├── provedor/                   # implementação dos traits da Lib
 │   │   ├── mod.rs                  # ProvedorSqlite
+│   │   ├── cache.rs                # cache em memória com limite em bytes (§7.11)
 │   │   ├── localidades.rs
 │   │   ├── webservices.rs
 │   │   └── tributarias.rs
@@ -136,12 +149,14 @@ DFe-API/
 ├── tests/
 │   ├── comum/mod.rs                # app com SQLite temporário + ClienteHttp falso (SEFAZ simulada)
 │   ├── autenticacao.rs
+│   ├── banco_inicial.rs            # 1ª execução, migrações por cima, atualização por pacote
+│   ├── provedor.rs                 # consultas contra o banco inicial + cache
 │   ├── emissao.rs                  # inclui o cupom em linhas na resposta
 │   ├── contingencia.rs
 │   ├── reconciliacao.rs
 │   └── numeracao.rs                # concorrência: N PDVs emitindo na mesma série
 └── storage/                        # criado em runtime (fora do git); raiz configurável
-    ├── db/banco.db                 # + banco.db-wal / banco.db-shm
+    ├── db/banco.db                 # copiado do banco inicial na 1ª execução; + banco.db-wal / banco.db-shm
     ├── backups/
     ├── logs/
     └── exportacoes/                # ZIPs temporários
@@ -161,6 +176,8 @@ O `.env` é procurado **no diretório do executável** (o serviço não depende 
 | `DFE_CHAVE_MESTRA` | **obrigatório** | 32 bytes em base64 (`dfe-api gerar-chave`) para cifrar certificado, senhas, CSC e CSRT |
 | `DFE_STORAGE` | `storage` | Raiz de armazenamento |
 | `DFE_BANCO` | `storage/db/banco.db` | Arquivo SQLite |
+| `DFE_BANCO_INICIAL` | `banco-inicial.db` | Banco inicial (ao lado do executável, ver A11), copiado para `DFE_BANCO` quando ele não existe (§7.10) |
+| `DFE_CACHE_MB` | `16` | Limite de memória do cache do `Provedor` (§7.11) |
 | `DFE_BACKUPS` | `storage/backups` | |
 | `DFE_LOGS` | `storage/logs` | |
 | `DFE_LOG_NIVEL` | `info` | `trace`…`error` |
@@ -213,7 +230,7 @@ criada ──▶ assinada ──▶ transmitindo ──┬──▶ autorizada �
 ### 7.1 Emissão de NFC-e (PDV finaliza venda)
 
 1. Valida o payload (400 com lista de campos) e verifica o `Idempotency-Key` (ver [endpoints](endpoints.md)).
-2. Monta a entidade e chama **`ctx.verificar(&nota)`** (regras + Provedor, sem número). Erro → `400`, **nenhum número consumido**.
+2. Monta a entidade e chama **`ctx.verificar(&nota)`** (regras + Provedor, sem número). Erro → `400`, **nenhum número consumido**. NCM inexistente ou fora de vigência também é barrado aqui (onde: A12).
 3. **Transação curta:** reserva o número (`UPDATE series SET proximo_numero = proximo_numero + 1 … RETURNING`), cria a nota `criada` com o **snapshot** (`payload` JSON da entidade da Lib). Commit.
 4. Lib: `preparar` → `gerar_xml` → `assinar` → **`validar` (XSD obrigatório)**. Grava o XML validado e passa para `assinada`. Commit.
 5. Se houver **contingência ativa** para o emitente/modelo, pula para 7.2 sem tentar a SEFAZ.
@@ -282,6 +299,62 @@ Para cada nota `incerta`, consulta pela chave (`consultar_situacao`):
 
 `GET /v1/notificacoes` mantém um stream com `nota.autorizada`, `nota.rejeitada`, `nota.incerta`, `contingencia.aberta`, `contingencia.encerrada` e `alerta.criado`. Serve, por exemplo, para o PDV saber quando uma nota emitida em contingência foi autorizada.
 
+### 7.10 Banco inicial
+
+A aplicação é distribuída com um SQLite **já preparado**, com todas as tabelas de referência importadas. A instalação nova não importa nada.
+
+**Geração** (na hora de gerar a versão): `dfe-api preparar-banco --dados dados/ --saida banco-inicial.db`
+
+1. Cria o banco com `auto_vacuum = INCREMENTAL` (só pode ser definido antes de criar as tabelas).
+2. Aplica todas as migrações.
+3. Importa todas as tabelas de referência de `dados/`, inclusive o NCM, com o mesmo código do `/v1/tabelas/{t}/importar`.
+4. Grava `tabelas_versoes` e roda `ANALYZE` + `VACUUM`.
+
+O arquivo só tem dados de referência: nenhum emitente, segredo ou venda.
+
+**Primeira execução:**
+
+- Se `DFE_BANCO` não existe, copia `DFE_BANCO_INICIAL` para um arquivo temporário e renomeia (cópia atômica). Depois, o `sqlx migrate` aplica só as migrações mais novas que o banco inicial.
+- Se o banco inicial tiver uma migração que o binário não conhece, o serviço não sobe.
+- Um banco existente **nunca** é sobrescrito.
+- Sem banco e sem banco inicial, o serviço não sobe e diz qual arquivo falta.
+
+**Atualização da referência numa instalação existente:** o mesmo arquivo serve de pacote.
+
+- `dfe-api atualizar-referencia <arquivo.db>` ou `POST /v1/tabelas/atualizar`.
+- Anexa o pacote só para leitura. Para cada tabela com versão diferente em `tabelas_versoes`, atualiza as linhas existentes, insere as novas e remove as que sumiram.
+- Tudo numa transação, com `PRAGMA defer_foreign_keys = ON`: se sumir um município que ainda é usado, a atualização inteira é desfeita.
+- No fim, limpa o cache do `Provedor` (§7.11).
+
+A importação de **uma** tabela a partir do arquivo oficial (CSV/JSON) continua para o IBPT (semestral) e o NCM (a cada resolução Gecex). Importar o NCM gera o alerta `ncm_invalido` para produtos ativos com NCM fora de vigência.
+
+### 7.11 Cache do Provedor
+
+A Lib consulta o `Provedor` a cada nota e item, quase sempre com as mesmas chaves (os mesmos NCMs do cardápio, o mesmo município, os mesmos endpoints). O `ProvedorSqlite` responde de um cache em memória antes de ir ao SQLite.
+
+- **Crate:** `moka` (`future::Cache`, descarte TinyLFU). Um cache único, com limite em **bytes** (peso calculado por entrada), definido por `DFE_CACHE_MB` (padrão 16).
+- **Chaves sem data:** `Uf`, `Municipio{codigo}`, `BuscaMunicipio{uf, nome_busca}`, `Pais`, `Endpoint{orgao, modelo, ambiente, servico}`, `Ibpt{uf, codigo, ex}`, `ClassTrib{cst, codigo}`, `Aliquotas{municipio}`, `Ncm{codigo}`.
+  - O valor guarda **todas as vigências** da chave, e o filtro pela data da nota é feito em memória.
+  - Assim, a mesma entrada atende a venda de hoje e a retransmissão de uma contingência de ontem, sem expirar por data.
+- **Ausência também vai para o cache** (ex.: NCM sem IBPT). Erros (`Indisponivel`, banco ocupado) não vão.
+- **Sem expiração por tempo:** a referência só muda por importação ou atualização (§7.10), e ambas limpam o cache inteiro depois do commit.
+- **Pré-aquecimento** em segundo plano, ao subir e depois de importar, sem atrasar a subida:
+  - as UFs;
+  - os endpoints do ambiente de cada emitente ativo;
+  - as alíquotas do município de cada emitente;
+  - o NCM e o IBPT dos produtos ativos.
+- **Diagnóstico:** `GET /v1/sistema` mostra `cache: {entradas, bytes, limite_bytes, acertos, faltas}`.
+
+### 7.12 Armazenamento dos XMLs
+
+- XMLs (`xmls.conteudo`) e corpos de comunicação (`comunicacoes.requisicao/resposta`) são gravados em **gzip nível 6** (`flate2`, `Compression::default()`), decisão A17.
+  - **Por que gzip:** é universal, e qualquer sistema (PHP, Delphi, Java, `gunzip`) lê o blob direto do banco. Sem dicionário, o zstd comprime o mesmo (~54%, medido em [`storage.md`](storage.md)), e o dicionário por emitente, que era a vantagem dele, foi descartado.
+  - **Por que nível 6:** o nível 9 ganha só 0,3 ponto percentual e é mais lento.
+  - **Formato gzip** (não zlib nem DEFLATE puro): abre com `gunzip`, e o CRC32 do próprio gzip confere a integridade.
+- A leitura descomprime com a coluna `tamanho` como limite de memória: um blob corrompido ou maior que o gravado falha sem estourar a memória.
+- O `sha256` é do XML descomprimido e é conferido na exportação.
+- Em aberto: descarte do `assinado` depois da autorização (A13), arquivo morto anual (A14), snapshot comprimido (A15) e cópia em nuvem (A16).
+
 ---
 
 ## 8. Workers
@@ -292,7 +365,7 @@ Para cada nota `incerta`, consulta pela chave (`consultar_situacao`):
 | `sincronizador` | 30 s (só com contingência pendente) | Transmite notas em `contingencia`, alerta prazo |
 | `reconciliador` | 60 s | Resolve notas `incerta` (§7.4) |
 | `monitor_sefaz` | 5 min normal / 60 s em contingência | Status do serviço por UF/modelo; **sai da contingência** após N sucessos seguidos; respeita intervalo mínimo (evita cStat 656, consumo indevido) |
-| `manutencao` | diário (horário configurável) | Backup (`VACUUM INTO`), limpeza (`comunicacoes`, `idempotencias`, logs), alerta de certificado a ≤ 30 dias do vencimento, alerta de lacunas de numeração |
+| `manutencao` | diário (horário configurável) | Backup (`VACUUM INTO`), limpeza (`comunicacoes`, `idempotencias`, logs) seguida de `PRAGMA incremental_vacuum`, alerta de certificado a ≤ 30 dias do vencimento, alerta de lacunas de numeração, alerta `ncm_invalido` depois de importar o NCM |
 
 Desligamento gracioso: termina a tarefa em andamento e grava o estado antes de sair.
 
@@ -303,8 +376,8 @@ Desligamento gracioso: termina a tarefa em andamento e grava o estado antes de s
 | # | Etapa | Depende da Lib | Pronto quando |
 |---|---|---|---|
 | F0 | Fundação: config, segurança (token/Host/CORS), erros, logs, `/v1/saude`, `/v1/sistema` | — | Sobe só com `.env` válido; 401 sem token; testes de autenticação |
-| F1 | Banco: migrações, `Escala4`, seed de `dados/`, importação de tabelas | — | Banco criado do zero em `storage/db/banco.db`; `/v1/tabelas` lista versões |
-| F2 | `ProvedorSqlite` | E2 (traits) | Testes do Provedor contra o seed (UF, município, endpoint, cClassTrib, alíquotas) |
+| F1 | Banco: migrações, `Escala4`, compressão gzip, `preparar-banco` (com NCM), cópia na 1ª execução, importação por tabela, atualização por pacote | — | `preparar-banco` gera o banco inicial a partir de `dados/`; instalação nova sobe copiando-o, sem importar nada; `/v1/tabelas` lista versões |
+| F2 | `ProvedorSqlite` com cache | E2 (traits) | Testes do Provedor contra o banco inicial (UF, município, endpoint, cClassTrib, alíquotas, NCM) e do cache (§10) |
 | F3 | Emissor e cadastros: emitentes, certificados (cifrados), séries, caixas, clientes, produtos, perfis tributários, formas | — | CRUDs completos; upload de `.pfx` valida titular/validade |
 | F4 | Vendas + emissão NFC-e normal + cupom (linhas, dados, PDF) | E5, E6 (cupom) | Venda finalizada e autorizada em homologação com o cupom em linhas na resposta; numeração concorrente sem buracos nem duplicatas |
 | F5 | Contingência, sincronizador, reconciliador, monitor | E6 | Testes com SEFAZ simulada: não chegou / timeout / duplicidade / 217 / 110112 |
@@ -324,15 +397,22 @@ Fora do v1 (endpoint já desenhado): envio da nota por e-mail.
 - **Concorrência de numeração:** N tarefas emitindo na mesma série → números contíguos e únicos.
 - **Queda no meio:** matar o processo entre `assinada` e `autorizada` → ao subir, o worker retoma.
 - **Cupom:** resposta de emissão (normal e contingência) valida contra o JSON Schema de linhas publicado pela Lib; `/cupom?formato=pdf` devolve `application/pdf` válido.
+- **Banco inicial:** sobe a partir dele; aplica só as migrações mais novas; não sobrescreve banco existente; recusa banco inicial mais novo que o binário; atualização por pacote desfaz tudo se um município usado sumir.
+- **Cache:** acerto na segunda consulta; limite em bytes respeitado; limpeza ao importar; mesma entrada atende datas diferentes; erro do banco não fica no cache.
+- **Compressão:** comprime e descomprime mantendo o mesmo `sha256`; blob corrompido falha sem estourar memória.
+- **NCM:** importação do JSON do Siscomex guarda só os códigos de 8 dígitos, com a descrição completa; produto com NCM inválido é recusado.
 - **Homologação real** (`--ignored`) com certificado de teste do usuário.
 
 ---
 
 ## 11. Decisões
 
-Todas tomadas.
+Tomadas. As pendentes estão em [`decisoes-em-aberto.md`](decisoes-em-aberto.md) (A10 em diante).
 
-- SQLite em WAL com **`synchronous=FULL`** (fiscal: o XML assinado precisa sobreviver a queda de energia).
+- SQLite em WAL com **`synchronous=FULL`** (fiscal: o XML assinado precisa sobreviver a queda de energia). O `storage.md` sugeria `NORMAL`; confirmação em A10.
+- **Banco inicial preparado:** a aplicação é distribuída com as tabelas de referência já importadas; a primeira execução não importa nada (§7.10).
+- **Tabela NCM oficial** (Siscomex), só com os códigos de 8 dígitos e a descrição completa; valida o cadastro de produto.
+- **Cache do `Provedor`** em memória, com limite em bytes e limpeza a cada importação (§7.11).
 - Datas operacionais em **UTC** (`...Z`, ordenáveis como texto); a data fiscal com fuso fica no XML/snapshot.
 - Valores no JSON como **string decimal** (`"12.50"`), nunca número de ponto flutuante.
 - Toda emissão aceita **`Idempotency-Key`**; vendas também por `referencia_externa`.
@@ -340,7 +420,7 @@ Todas tomadas.
 - **Contingência NFC-e:** mesmo número quando a nota comprovadamente não chegou; **número novo + 110112/inutilização** quando a situação é incerta (§7.2).
 - **XSD obrigatório** antes de persistir/transmitir (inclusive em contingência); `verificar` antes de reservar número.
 - **Sem impressão e sem ESC/POS na API:** cupom NFC-e em linhas formatadas (padrão), dados ou PDF 80 mm; DANFE NF-e em PDF.
-- **A1** XML na tabela `xmls` (BLOB gzip): transição de estado e XML na mesma transação; backup único.
+- **A1** XML na tabela `xmls` (BLOB gzip, §7.12): transição de estado e XML na mesma transação; backup único.
 - **A2** Valores no SQLite como `INTEGER` com 4 casas implícitas (×10.000).
 - **A3** Esquema multi-emitente desde o início.
 - **A4** Certificado `.pfx` como BLOB cifrado no banco.
@@ -349,3 +429,4 @@ Todas tomadas.
 - **A7** E-mail da nota fora do v1 (endpoint desenhado).
 - **A8** NFS-e depois da NFC-e/NF-e (fase F9).
 - **A9** Notificações em tempo real via SSE (`GET /v1/notificacoes`).
+- **A17** Compressão **gzip nível 6, sem dicionário**: universal, legível por qualquer sistema direto do banco. O zstd só compensaria com dicionário por emitente (~90% contra ~54%, medição no [`storage.md`](storage.md)), que foi descartado.

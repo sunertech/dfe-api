@@ -26,7 +26,7 @@
 | Método | Rota | Descrição |
 |---|---|---|
 | GET | `/v1/saude` | **Público.** `{"status":"ok"}`. Só liveness, sem dados |
-| GET | `/v1/sistema` | Versão, ambiente por emitente, uptime, versão do banco, estado dos workers, contingências abertas, validade do certificado ativo |
+| GET | `/v1/sistema` | Versão, ambiente por emitente, uptime, versão do banco e do banco inicial, estado dos workers, contingências abertas, validade do certificado ativo, cache do `Provedor` (`entradas`, `bytes`, `limite_bytes`, `acertos`, `faltas`) |
 | GET | `/v1/configuracoes` | Configurações de negócio (segredos omitidos) |
 | PATCH | `/v1/configuracoes` | Altera chaves (`timeout_nfce_ms`, `contingencia_automatica`, `prazo_contingencia_h`, `responsavel_tecnico`…) sem reiniciar |
 | GET | `/v1/alertas` | `?resolvidos=false&severidade=critico` |
@@ -84,7 +84,7 @@ CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&pagina=`, `POST /v1/{r
 | Recurso | Rotas extras |
 |---|---|
 | `/v1/clientes` | `GET /v1/clientes/documento/{documento}`; endereços: `GET|POST /v1/clientes/{id}/enderecos`, `PATCH|DELETE /v1/clientes/{id}/enderecos/{endereco_id}` |
-| `/v1/produtos` | `GET /v1/produtos/codigo/{codigo}` (código interno **ou** GTIN, para leitor de código de barras); `POST /v1/produtos/importar` (CSV, opcional) |
+| `/v1/produtos` | `GET /v1/produtos/codigo/{codigo}` (código interno **ou** GTIN, para leitor de código de barras); `POST /v1/produtos/importar` (CSV, opcional). `ncm` precisa existir e estar vigente em `ncms` (`400` com o campo) |
 | `/v1/unidades` | — |
 | `/v1/formas-pagamento` | — |
 | `/v1/perfis-tributarios` | `POST /v1/perfis-tributarios/{id}/simular`: `{valor, quantidade, uf_destino?, data?}` → tributos calculados pela Lib (ICMS, PIS/COFINS, **IBS/CBS**, aproximados), para conferência do contador |
@@ -95,12 +95,14 @@ CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&pagina=`, `POST /v1/{r
 | Método | Rota | Descrição |
 |---|---|---|
 | GET | `/v1/tabelas` | Versão, fonte, nº de registros e data de importação de cada tabela |
-| POST | `/v1/tabelas/{tabela}/importar` | `multipart` CSV/JSON; `tabela` ∈ `ibpt`, `cclass_trib`, `aliquotas_ibscbs`, `webservices`, `municipios`, `paises`, `cfops`, `servicos_nacionais`. Transacional |
+| POST | `/v1/tabelas/{tabela}/importar` | `multipart` CSV/JSON; `tabela` ∈ `ibpt`, `cclass_trib`, `aliquotas_ibscbs`, `webservices`, `municipios`, `paises`, `cfops`, `ncms` (JSON oficial do Siscomex), `servicos_nacionais`. Transacional; limpa o cache do `Provedor` |
+| POST | `/v1/tabelas/atualizar` | `multipart`: banco de referência (`.db`, mesmo formato do banco inicial). Atualiza só as tabelas com versão diferente, numa transação; limpa o cache. Devolve as tabelas atualizadas e o número de registros |
 | GET | `/v1/ufs` | |
 | GET | `/v1/municipios` | `?uf=SP&busca=campinas` |
 | GET | `/v1/paises` | `?busca=` |
 | GET | `/v1/cfops` | `?busca=` |
-| GET | `/v1/ncms` | `?busca=` (descrições da tabela IBPT) |
+| GET | `/v1/ncms` | `?busca=&data=`: busca em `ncms` (código ou descrição completa, sem acento); só NCMs vigentes na data (padrão: hoje) |
+| GET | `/v1/ncms/{codigo}` | Código, descrição, descrição completa, vigência e ato. `404` se não existe |
 | GET | `/v1/ibpt/{ncm}` | `?uf=&ex=` |
 | GET | `/v1/cclass-trib` | `?cst=&documento=nfce&data=` |
 | GET | `/v1/aliquotas-ibscbs` | `?municipio=3509502&data=2026-12-09` → `{cbs, ibs_uf, ibs_mun}` vigentes |
@@ -296,11 +298,11 @@ Nota ainda em contingência → `202 Accepted` com `{ "tarefas": [ { "tipo": "tr
 | `200` | Leitura/ação concluída |
 | `201` | Recurso criado; emissão **autorizada** ou **em contingência** (campo `situacao` diz qual) |
 | `202` | Aceito para processamento assíncrono (tarefas encadeadas, NF-e com recibo) |
-| `400` | Payload inválido ou reprovado em `verificar` (regras de negócio/cadastro): nenhum número é reservado |
+| `400` | Payload inválido ou reprovado em `verificar` (regras de negócio/cadastro, inclusive NCM inexistente ou fora de vigência): nenhum número é reservado |
 | `401` | Token ausente/inválido |
 | `403` | `Host` não permitido |
 | `404` | Recurso inexistente |
 | `409` | Conflito: estado não permite a ação, `Idempotency-Key` reutilizada com outro corpo, faixa de inutilização com nota válida, certificado ativo |
 | `422` | **Rejeição/denegação da SEFAZ** (`type …/rejeicao-sefaz`: `cstat`, `motivo`, `nota_id`) ou **falha no XSD** (`type …/validacao-xsd`: lista de erros do schema, `nota_id`). Nos dois casos a nota existe e pode ser corrigida via `/reemitir` ou descartada via `/descartar` |
 | `429` | Consulta de status antes do intervalo mínimo (proteção contra cStat 656) |
-| `503` | Sem certificado válido / emitente não configurado / tabelas obrigatórias ausentes |
+| `503` | Sem certificado válido / emitente não configurado / tabelas obrigatórias ausentes (o banco inicial já traz todas) |

@@ -1,6 +1,6 @@
 # DFe-API — Banco de dados (SQLite)
 
-> Parte do [plano da API](plano.md). Arquivo padrão: `storage/db/banco.db` (`DFE_BANCO` no `.env`).
+> Parte do [plano da API](plano.md). Arquivo padrão: `storage/db/banco.db` (`DFE_BANCO` no `.env`), copiado do **banco inicial** na primeira execução (plano §7.10).
 > Base: `terceiros/notavarejo/notavarejo.sql` (MySQL, 22 tabelas), redesenhado para SQLite, multi-emitente, IBS/CBS e para servir o `Provedor` da DFe-Lib.
 
 ---
@@ -9,14 +9,14 @@
 
 | Item | Regra |
 |---|---|
-| PRAGMAs | `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`, `busy_timeout=5000` |
+| PRAGMAs | `journal_mode=WAL`, `synchronous=FULL` (A10), `foreign_keys=ON`, `busy_timeout=5000`; `auto_vacuum=INCREMENTAL` vem definido no banco inicial |
 | Nomes | tabelas no plural, `snake_case`; PK `id INTEGER PRIMARY KEY`; FK `<entidade>_id` |
 | Valores decimais | **`INTEGER` com 4 casas implícitas** (valor × 10.000), para dinheiro, quantidade, preço e percentuais. Ex.: R$ 12,50 → `125000`; 0,9% → `9000`. Tipo Rust `Escala4` ⇄ `Decimal` (decisão A2) |
 | Booleanos | `INTEGER` 0/1 com `CHECK` (no lugar de `enum('Y','N')`) |
 | Enumerações | `TEXT` com `CHECK (… IN (…))` |
 | Datas/horas | `TEXT` RFC 3339 em **UTC** (`2026-12-09T13:15:00Z`), ordenáveis; datas puras `AAAA-MM-DD` |
 | JSON | `TEXT` com `CHECK (json_valid(col))` |
-| XML | `BLOB` gzip na tabela `xmls` (decisão A1) |
+| XML | `BLOB` gzip nível 6 na tabela `xmls` (decisões A1 e A17; números em [`storage.md`](storage.md)) |
 | Segredos | `BLOB` cifrado AES-256-GCM (nonce + texto cifrado) |
 | Exclusão | cadastros referenciados usam `arquivado_em` (soft delete); documentos fiscais **nunca** são apagados |
 | Migrações | `sqlx migrate`, embutidas no binário; ordem: referência → emissor → cadastros → vendas → fiscal → operação |
@@ -30,6 +30,7 @@
 | `estados` (id autoincremento, nome, uf) | `ufs` (PK = código IBGE) | Código IBGE real; autorizadores NF-e/NFC-e e SVC; fuso |
 | `cidades` (id autoincremento) | `municipios` (PK = código IBGE) | O XML exige o código IBGE, que faltava; busca sem acento |
 | — | `paises` | Código BACEN para endereços |
+| `tributacoes.ncm` (texto livre) | `ncms` (tabela oficial do Siscomex) | NCM validado contra a tabela vigente; busca pela descrição completa |
 | `emitentes` singleton `enum('1')`, caminhos de chave em texto, CSC em claro | `emitentes` + `certificados` + `series` | Multi-emitente, segredos cifrados, histórico de certificados, séries por modelo/ambiente |
 | `caixas` singleton (série, numeroinicial) | `caixas` (vários) → `series` | Vários PDVs; numeração transacional em `series` |
 | `empresas`, `sistema` (licença, guid, versaodb) | `configuracoes` (chave/valor JSON) | Genérico; sem licenciamento; versão do banco = `_sqlx_migrations` |
@@ -77,6 +78,18 @@ CREATE TABLE cfops (
     codigo       INTEGER PRIMARY KEY,                      -- 5102, 6102…
     descricao    TEXT NOT NULL
 );
+
+CREATE TABLE ncms (                                         -- Siscomex (JSON oficial); só os códigos de 8 dígitos
+    codigo             TEXT NOT NULL CHECK (length(codigo) = 8),  -- só dígitos ('01012100')
+    descricao          TEXT NOT NULL,                      -- texto do próprio nível, sem os traços nem o ':' final ('Reprodutores de raça pura')
+    descricao_completa TEXT NOT NULL,                      -- capítulo > posição > subposições > item, montada na importação:
+                                                           -- 'Animais vivos. > Cavalos, asininos e muares, vivos. > Cavalos > Reprodutores de raça pura'
+    descricao_busca    TEXT NOT NULL,                      -- descricao_completa minúscula, sem acento
+    vigencia_inicio    TEXT NOT NULL,                      -- AAAA-MM-DD (Data_Inicio)
+    vigencia_fim       TEXT,                               -- NULL quando Data_Fim = 31/12/9999
+    ato                TEXT,                               -- ato de início: 'Res Gecex 272/2021'
+    PRIMARY KEY (codigo, vigencia_inicio)
+) WITHOUT ROWID;
 
 CREATE TABLE webservices (
     id             INTEGER PRIMARY KEY,
@@ -322,7 +335,7 @@ CREATE TABLE produtos (
     descricao            TEXT NOT NULL,
     unidade_id           INTEGER NOT NULL REFERENCES unidades (id),
     preco                INTEGER NOT NULL,                  -- escala 4
-    ncm                  TEXT NOT NULL CHECK (length(ncm) = 8),
+    ncm                  TEXT NOT NULL CHECK (length(ncm) = 8),   -- validado contra `ncms` vigente na API (sem FK: NCM extinto não quebra produto antigo)
     cest                 TEXT,
     ex_tipi              TEXT,
     origem               INTEGER NOT NULL DEFAULT 0 CHECK (origem BETWEEN 0 AND 8),
@@ -561,9 +574,9 @@ CREATE TABLE xmls (
     tipo                 TEXT NOT NULL CHECK (tipo IN (
                            'assinado', 'autorizado', 'retorno', 'evento', 'evento_processado',
                            'inutilizacao_processada', 'dps', 'nfse')),
-    conteudo             BLOB NOT NULL,                     -- gzip
-    sha256               TEXT NOT NULL,
-    tamanho              INTEGER NOT NULL,                  -- bytes descomprimidos
+    conteudo             BLOB NOT NULL,                     -- gzip nível 6 (storage.md)
+    sha256               TEXT NOT NULL,                     -- do XML descomprimido
+    tamanho              INTEGER NOT NULL,                  -- bytes descomprimidos; limite de memória na leitura
     criado_em            TEXT NOT NULL,
     CHECK ((nota_id IS NOT NULL) + (evento_id IS NOT NULL) + (inutilizacao_id IS NOT NULL) = 1)
 );
@@ -669,15 +682,19 @@ CREATE INDEX alertas_abertos ON alertas (resolvido_em, severidade);
 
 ## 9. Mapa `Provedor` (Lib) → tabelas
 
-| Método da Lib | Tabela(s) | Observação |
-|---|---|---|
-| `Localidades::uf` | `ufs` | código, autorizadores, SVC |
-| `Localidades::municipio` / `buscar_municipio` | `municipios` | busca por `nome_busca` normalizado |
-| `Localidades::pais` | `paises` | |
-| `Webservices::endpoint` | `webservices` (+ `ufs` para resolver o órgão) | `ConsultaEndpoint{orgao, modelo, ambiente, servico}` → `UNIQUE` da tabela |
-| `TabelasTributarias::tributos_aproximados` | `ibpt` | filtro por `uf, codigo, ex` e vigência |
-| `TabelasTributarias::classificacao` | `cclass_trib` | vigência pela `data_emissao` |
-| `TabelasTributarias::aliquotas_ibs_cbs` | `aliquotas_ibscbs` | prioridade: município > UF > `NULL` (todos), por vigência |
+| Método da Lib | Tabela(s) | Chave do cache | Observação |
+|---|---|---|---|
+| `Localidades::uf` | `ufs` | `Uf` | código, autorizadores, SVC |
+| `Localidades::municipio` | `municipios` | `Municipio{codigo}` | |
+| `Localidades::buscar_municipio` | `municipios` | `BuscaMunicipio{uf, nome_busca}` | busca por `nome_busca` normalizado |
+| `Localidades::pais` | `paises` | `Pais` | |
+| `Webservices::endpoint` | `webservices` (+ `ufs` para resolver o órgão) | `Endpoint{orgao, modelo, ambiente, servico}` | `ConsultaEndpoint` → `UNIQUE` da tabela |
+| `TabelasTributarias::tributos_aproximados` | `ibpt` | `Ibpt{uf, codigo, ex}` | vigência filtrada em memória |
+| `TabelasTributarias::classificacao` | `cclass_trib` | `ClassTrib{cst, codigo}` | vigência pela `data_emissao`, filtrada em memória |
+| `TabelasTributarias::aliquotas_ibs_cbs` | `aliquotas_ibscbs` | `Aliquotas{municipio}` | prioridade: município > UF > `NULL` (todos), por vigência |
+| *(A12)* validação do NCM | `ncms` | `Ncm{codigo}` | vigência filtrada em memória |
+
+O valor de cada chave guarda **todas as vigências**; a data da nota é aplicada em memória, então a chave não muda com o dia (plano §7.11).
 
 O que **não** vai para o Provedor (a API resolve antes de montar a entidade): perfil tributário do produto, CFOP interno/interestadual, forma de pagamento → `tPag`, série/número.
 
@@ -685,18 +702,26 @@ O que **não** vai para o Provedor (a API resolve antes de montar a entidade): p
 
 ## 10. Carga inicial e atualização
 
+As tabelas abaixo chegam **prontas no banco inicial** (gerado por `dfe-api preparar-banco` a partir de `dados/`, plano §7.10). Depois disso mudam de dois jeitos:
+
+- **pacote:** um banco inicial mais novo, aplicado com `atualizar-referencia` / `POST /v1/tabelas/atualizar` (só as tabelas com versão diferente);
+- **importação de uma tabela** a partir do arquivo oficial: `/v1/tabelas/{tabela}/importar`.
+
 | Tabela | Fonte | Atualização |
 |---|---|---|
-| `ufs`, `municipios` | IBGE | rara (via release ou `/v1/tabelas/municipios/importar`) |
+| `ufs`, `municipios` | IBGE | rara (pacote ou `/v1/tabelas/municipios/importar`) |
 | `paises` | BACEN | rara |
 | `cfops` | Ajuste SINIEF | rara |
+| `ncms` | Siscomex (JSON oficial `Tabela_NCM_Vigente_AAAAMMDD.json`) | a cada resolução Gecex (importação); gera alerta `ncm_invalido` para produtos ativos fora de vigência |
 | `webservices` | Portal Nacional da NF-e / Sefin Nacional | por NT (importação) |
 | `ibpt` | IBPT / De Olho no Imposto (CSV por UF) | semestral (importação) |
 | `cclass_trib` | Tabela oficial cClassTrib (RTC) | por NT (importação) |
 | `aliquotas_ibscbs` | LC 214/2025 + resoluções dos entes | anual, com vigência |
 | `servicos_nacionais` | Portal NFS-e Nacional | rara |
 
-Cada importação atualiza `tabelas_versoes`; a importação é **transacional** (tudo ou nada).
+Cada importação ou pacote atualiza `tabelas_versoes`, é **transacional** (tudo ou nada; o pacote usa `PRAGMA defer_foreign_keys = ON`) e limpa o cache do `Provedor`.
+
+Importação do NCM: tira os pontos do `Codigo`, guarda só os códigos de 8 dígitos, monta `descricao_completa` pelos níveis acima (capítulo, posição, subposições), converte `dd/mm/aaaa` para `AAAA-MM-DD` e grava o `Ato` do arquivo em `tabelas_versoes.versao`. O arquivo de 09/12/2026 tem 15.157 registros, dos quais 10.516 são de 8 dígitos.
 
 ---
 
@@ -704,4 +729,5 @@ Cada importação atualiza `tabelas_versoes`; a importação é **transacional**
 
 - `VACUUM INTO 'storage/backups/banco-AAAAMMDD-HHMM.db'` diário (worker `manutencao`), mantendo N cópias.
 - **Retenção fiscal:** XMLs autorizados, eventos e inutilizações **nunca** são apagados pela limpeza (guarda legal ≥ 5 anos; exportação para o contador via `/v1/exportacoes/xml`).
-- Limpeza periódica só de `comunicacoes`, `idempotencias` e tarefas concluídas antigas.
+- Limpeza periódica só de `comunicacoes`, `idempotencias` e tarefas concluídas antigas, seguida de `PRAGMA incremental_vacuum` para devolver o espaço.
+- Dimensionamento medido em [`storage.md`](storage.md). Em aberto: arquivo morto anual (A14) e cópia em nuvem (A16).
