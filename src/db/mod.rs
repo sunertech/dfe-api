@@ -3,6 +3,7 @@
 
 pub mod compressao;
 pub mod escala;
+pub mod inicial;
 pub mod referencia;
 
 use std::path::Path;

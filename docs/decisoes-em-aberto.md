@@ -31,7 +31,7 @@
 
 ## A11 — Como o banco inicial chega na máquina
 
-**Contexto.** O banco inicial (plano §7.10) tem todas as tabelas de referência importadas. O IBPT de todas as UFs é a maior parte dele.
+**Contexto.** O banco inicial (plano §7.10) tem todas as tabelas de referência importadas: 65 MB com os dados de 09/12/2026, quase tudo do IBPT das 27 UFs (328 mil linhas).
 
 **Opções.**
 

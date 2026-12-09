@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
+use sqlx::SqlitePool;
 
 use crate::config::Config;
 
@@ -15,6 +16,8 @@ pub type AppState = Arc<Estado>;
 pub struct Estado {
     /// Configuração de infraestrutura.
     pub config: Config,
+    /// Banco.
+    pub pool: SqlitePool,
     /// Momento em que o servidor subiu.
     pub iniciado_em: DateTime<Utc>,
     inicio: Instant,
@@ -22,9 +25,10 @@ pub struct Estado {
 
 impl Estado {
     /// Cria o estado.
-    pub fn new(config: Config) -> AppState {
+    pub fn new(config: Config, pool: SqlitePool) -> AppState {
         Arc::new(Self {
             config,
+            pool,
             iniciado_em: Utc::now(),
             inicio: Instant::now(),
         })

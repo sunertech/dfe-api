@@ -1,11 +1,13 @@
 //! CLI do `dfe-api` (plano §3).
 
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use dfe_api::config::Config;
-use dfe_api::db::referencia::{self, Arquivo, ErroImportacao, Opcoes, Tabela};
+use dfe_api::db::inicial::{self, ler_arquivos};
+use dfe_api::db::referencia::{self, ErroImportacao, Opcoes, Tabela};
 use dfe_api::estado::Estado;
 use dfe_api::seguranca::{cripto, token};
 use dfe_api::{db, logs, rotas};
@@ -24,6 +26,23 @@ enum Comando {
     Servir,
     /// Aplica as migrações pendentes ao DFE_BANCO e sai.
     Migrar,
+    /// Gera o banco inicial a partir de dados/ (não precisa do .env).
+    PrepararBanco {
+        /// Pasta com o manifesto tabelas.csv e os arquivos.
+        #[arg(long, default_value = "dados")]
+        dados: PathBuf,
+        /// Arquivo gerado.
+        #[arg(long, default_value = "banco-inicial.db")]
+        saida: PathBuf,
+        /// Substitui a saída se ela existir.
+        #[arg(long)]
+        substituir: bool,
+    },
+    /// Atualiza as tabelas de referência do DFE_BANCO a partir de um banco inicial mais novo.
+    AtualizarReferencia {
+        /// Pacote (.db gerado por preparar-banco).
+        pacote: PathBuf,
+    },
     /// Importa uma tabela de referência para o DFE_BANCO (transacional).
     Importar {
         /// ufs, municipios, paises, cfops, ncms, webservices, ibpt, cclass_trib,
@@ -31,7 +50,7 @@ enum Comando {
         tabela: String,
         /// Arquivos (no IBPT, um CSV oficial por UF).
         #[arg(required = true)]
-        arquivos: Vec<std::path::PathBuf>,
+        arquivos: Vec<PathBuf>,
         /// Versão gravada em tabelas_versoes (padrão: a do arquivo ou o SHA-256 do conteúdo).
         #[arg(long)]
         versao: Option<String>,
@@ -52,6 +71,12 @@ fn main() -> ExitCode {
     let resultado = match Cli::parse().comando {
         Comando::Servir => servir(),
         Comando::Migrar => migrar(),
+        Comando::PrepararBanco {
+            dados,
+            saida,
+            substituir,
+        } => preparar_banco(&dados, &saida, substituir),
+        Comando::AtualizarReferencia { pacote } => atualizar_referencia(&pacote),
         Comando::Importar {
             tabela,
             arquivos,
@@ -88,12 +113,14 @@ fn servir() -> Result<(), Box<dyn std::error::Error>> {
                 "DFE_HOST não é loopback: a API fica acessível pela rede"
             );
         }
-        let app = rotas::router(Estado::new(config));
+        let pool = inicial::garantir(&config.banco, &config.banco_inicial).await?;
+        let app = rotas::router(Estado::new(config, pool.clone()));
         let ouvinte = tokio::net::TcpListener::bind(endereco).await?;
         tracing::info!(%endereco, versao = env!("CARGO_PKG_VERSION"), "dfe-api no ar");
         axum::serve(ouvinte, app)
             .with_graceful_shutdown(sinal_de_parada())
             .await?;
+        pool.close().await;
         tracing::info!("dfe-api encerrado");
         Ok(())
     })
@@ -102,15 +129,12 @@ fn servir() -> Result<(), Box<dyn std::error::Error>> {
 fn migrar() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::carregar()?;
     runtime()?.block_on(async {
-        let pool = db::abrir(&config.banco).await?;
-        let antes = db::versao(&pool).await?;
-        db::migrar(&pool).await?;
-        let depois = db::versao(&pool).await?;
+        let pool = inicial::garantir(&config.banco, &config.banco_inicial).await?;
+        let versao = db::versao(&pool).await?;
         println!(
-            "{}: migração {} → {}",
+            "{}: migração {}",
             config.banco.display(),
-            antes.map_or("nenhuma".into(), |v| v.to_string()),
-            depois.map_or("nenhuma".into(), |v| v.to_string())
+            versao.map_or("nenhuma".into(), |v| v.to_string())
         );
         pool.close().await;
         Ok(())
@@ -119,15 +143,18 @@ fn migrar() -> Result<(), Box<dyn std::error::Error>> {
 
 fn importar(
     tabela: &str,
-    caminhos: &[std::path::PathBuf],
+    caminhos: &[PathBuf],
     opcoes: Opcoes,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let tabela =
         Tabela::de_nome(tabela).ok_or_else(|| ErroImportacao::TabelaDesconhecida(tabela.into()))?;
-    let arquivos = ler_arquivos(caminhos)?;
+    let mut arquivos = Vec::new();
+    for caminho in caminhos {
+        arquivos.extend(ler_arquivos(caminho)?);
+    }
     let config = Config::carregar()?;
     runtime()?.block_on(async {
-        let pool = db::abrir(&config.banco).await?;
+        let pool = inicial::garantir(&config.banco, &config.banco_inicial).await?;
         let resultado = referencia::importar(&pool, tabela, &arquivos, &opcoes).await;
         pool.close().await;
         match resultado {
@@ -149,29 +176,52 @@ fn importar(
     })
 }
 
-/// Lê os arquivos; uma pasta vira todos os arquivos dela, em ordem.
-fn ler_arquivos(caminhos: &[std::path::PathBuf]) -> std::io::Result<Vec<Arquivo>> {
-    let mut arquivos = Vec::new();
-    for caminho in caminhos {
-        let mut lista = if caminho.is_dir() {
-            std::fs::read_dir(caminho)?
-                .filter_map(|e| e.ok().map(|e| e.path()))
-                .filter(|p| p.is_file())
-                .collect()
-        } else {
-            vec![caminho.clone()]
-        };
-        lista.sort();
-        for p in lista {
-            arquivos.push(Arquivo {
-                nome: p
-                    .file_name()
-                    .map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into()),
-                conteudo: std::fs::read(&p)?,
-            });
+fn preparar_banco(
+    dados: &Path,
+    saida: &Path,
+    substituir: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    runtime()?.block_on(async {
+        let inicio = std::time::Instant::now();
+        let preparo = inicial::preparar(dados, saida, substituir).await?;
+        for t in &preparo.tabelas {
+            println!(
+                "{:<20} {:>8} registros  versão {}  ({})",
+                t.tabela, t.registros, t.versao, t.fonte
+            );
         }
-    }
-    Ok(arquivos)
+        println!(
+            "{}: migração {}, {:.1} MB em {:.1} s",
+            saida.display(),
+            preparo.migracao,
+            preparo.bytes as f64 / 1_048_576.0,
+            inicio.elapsed().as_secs_f64()
+        );
+        Ok(())
+    })
+}
+
+fn atualizar_referencia(pacote: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::carregar()?;
+    runtime()?.block_on(async {
+        let pool = inicial::garantir(&config.banco, &config.banco_inicial).await?;
+        let resultado = inicial::atualizar_referencia(&pool, pacote).await;
+        pool.close().await;
+        let atualizadas = resultado?;
+        if atualizadas.is_empty() {
+            println!("nenhuma tabela com versão diferente no pacote");
+        }
+        for a in atualizadas {
+            println!(
+                "{}: {} → {} ({} registros)",
+                a.tabela,
+                a.versao_anterior.as_deref().unwrap_or("ausente"),
+                a.versao,
+                a.registros
+            );
+        }
+        Ok(())
+    })
 }
 
 fn runtime() -> std::io::Result<tokio::runtime::Runtime> {

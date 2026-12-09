@@ -5,18 +5,30 @@ mod comum;
 use axum::body::Body;
 use axum::http::{Method, StatusCode, header};
 use comum::*;
-use dfe_api::estado::Estado;
-use dfe_api::rotas;
 use dfe_api::seguranca::host::{host_permitido, sem_porta};
 
-fn app(extras: &[(&str, &str)]) -> axum::Router {
+/// O `TempDir` precisa viver enquanto o banco estiver em uso.
+struct App {
+    _dir: tempfile::TempDir,
+    router: axum::Router,
+}
+
+impl std::ops::Deref for App {
+    type Target = axum::Router;
+    fn deref(&self) -> &axum::Router {
+        &self.router
+    }
+}
+
+async fn app(extras: &[(&str, &str)]) -> App {
     let dir = tempfile::tempdir().unwrap();
-    rotas::router(Estado::new(config(dir.path(), extras)))
+    let router = comum::app(dir.path(), extras).await;
+    App { _dir: dir, router }
 }
 
 #[tokio::test]
 async fn saude_e_publica_e_so_diz_ok() {
-    let app = app(&[]);
+    let app = app(&[]).await;
     let r = chamar(
         &app,
         pedido(Method::GET, "/v1/saude", None)
@@ -30,7 +42,7 @@ async fn saude_e_publica_e_so_diz_ok() {
 
 #[tokio::test]
 async fn sem_token_da_401_generico_em_problem_json() {
-    let app = app(&[]);
+    let app = app(&[]).await;
     let r = chamar(
         &app,
         pedido(Method::GET, "/v1/sistema", None)
@@ -49,7 +61,7 @@ async fn sem_token_da_401_generico_em_problem_json() {
 
 #[tokio::test]
 async fn token_errado_ou_esquema_errado_da_401() {
-    let app = app(&[]);
+    let app = app(&[]).await;
     for valor in [
         "Bearer outro-token-0123456789abcdef-XYZ".to_string(),
         format!("Basic {TOKEN}"),
@@ -71,7 +83,7 @@ async fn token_errado_ou_esquema_errado_da_401() {
 
 #[tokio::test]
 async fn token_certo_libera_o_sistema() {
-    let app = app(&[]);
+    let app = app(&[]).await;
     // O esquema não diferencia maiúsculas.
     let r = chamar(
         &app,
@@ -91,7 +103,7 @@ async fn token_certo_libera_o_sistema() {
 
 #[tokio::test]
 async fn rota_inexistente_exige_token_antes_do_404() {
-    let app = app(&[]);
+    let app = app(&[]).await;
     let sem = chamar(
         &app,
         pedido(Method::GET, "/v1/nao-existe", None)
@@ -111,7 +123,7 @@ async fn rota_inexistente_exige_token_antes_do_404() {
 
 #[tokio::test]
 async fn host_fora_da_lista_da_403_mesmo_com_token() {
-    let app = app(&[]);
+    let app = app(&[]).await;
     for host in ["evil.example.com", "evil.example.com:8750", "192.168.0.10"] {
         let r = chamar(&app, com_host(get("/v1/sistema"), host)).await;
         assert_eq!(r.status(), StatusCode::FORBIDDEN, "{host}");
@@ -135,7 +147,7 @@ async fn host_fora_da_lista_da_403_mesmo_com_token() {
 
 #[tokio::test]
 async fn hosts_permitidos_com_e_sem_porta() {
-    let app = app(&[("DFE_HOSTS_PERMITIDOS", "localhost,127.0.0.1,[::1],caixa1")]);
+    let app = app(&[("DFE_HOSTS_PERMITIDOS", "localhost,127.0.0.1,[::1],caixa1")]).await;
     for host in [
         "localhost",
         "LOCALHOST:8750",
@@ -159,7 +171,7 @@ fn porta_e_tirada_do_host() {
 
 #[tokio::test]
 async fn cors_desligado_nao_manda_cabecalho() {
-    let app = app(&[]);
+    let app = app(&[]).await;
     let r = chamar(
         &app,
         pedido(Method::GET, "/v1/saude", None)
@@ -177,7 +189,7 @@ async fn cors_desligado_nao_manda_cabecalho() {
 
 #[tokio::test]
 async fn cors_ligado_so_para_as_origens_listadas() {
-    let app = app(&[("DFE_CORS_ORIGENS", "http://localhost:3000")]);
+    let app = app(&[("DFE_CORS_ORIGENS", "http://localhost:3000")]).await;
     let preflight = |origem: &str| {
         pedido(Method::OPTIONS, "/v1/sistema", None)
             .header(header::ORIGIN, origem)

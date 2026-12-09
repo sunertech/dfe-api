@@ -316,19 +316,19 @@ A aplicação é distribuída com um SQLite **já preparado**, com todas as tabe
 3. Importa todas as tabelas de referência de `dados/`, inclusive o NCM, com o mesmo código do `/v1/tabelas/{t}/importar`.
 4. Grava `tabelas_versoes` e roda `ANALYZE` + `VACUUM`.
 
-O arquivo só tem dados de referência: nenhum emitente, segredo ou venda.
+O arquivo só tem dados de referência: nenhum emitente, segredo ou venda. Fica num arquivo único (journal `DELETE`), registra a geração em `configuracoes.banco_inicial` e as tabelas vêm do manifesto `dados/tabelas.csv`. Com os dados de 09/12/2026: 65 MB (o IBPT das 27 UFs é quase tudo), gerado em cerca de 2 s.
 
-**Primeira execução:**
+**Primeira execução** (`servir`, `migrar`, `importar` e `atualizar-referencia` passam pelo mesmo caminho):
 
-- Se `DFE_BANCO` não existe, copia `DFE_BANCO_INICIAL` para um arquivo temporário e renomeia (cópia atômica). Depois, o `sqlx migrate` aplica só as migrações mais novas que o banco inicial.
-- Se o banco inicial tiver uma migração que o binário não conhece, o serviço não sobe.
+- Se `DFE_BANCO` não existe, confere o banco inicial (`PRAGMA quick_check` e migrações conhecidas com o mesmo checksum), copia para um arquivo temporário, força a gravação em disco e renomeia (cópia atômica). Depois, o `sqlx migrate` aplica só as migrações mais novas que o banco inicial.
+- Se o banco inicial tiver uma migração que o binário não conhece (ou com checksum diferente), o serviço não sobe.
 - Um banco existente **nunca** é sobrescrito.
 - Sem banco e sem banco inicial, o serviço não sobe e diz qual arquivo falta.
 
 **Atualização da referência numa instalação existente:** o mesmo arquivo serve de pacote.
 
 - `dfe-api atualizar-referencia <arquivo.db>` ou `POST /v1/tabelas/atualizar`.
-- Anexa o pacote só para leitura. Para cada tabela com versão diferente em `tabelas_versoes`, atualiza as linhas existentes, insere as novas e remove as que sumiram.
+- Confere o pacote como o banco inicial e o anexa. Para cada tabela com versão diferente em `tabelas_versoes` (e as mesmas colunas), troca o conteúdo pelo do pacote.
 - Tudo numa transação, com `PRAGMA defer_foreign_keys = ON`: se sumir um município que ainda é usado, a atualização inteira é desfeita.
 - No fim, limpa o cache do `Provedor` (§7.11).
 

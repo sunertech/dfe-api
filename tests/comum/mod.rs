@@ -30,6 +30,19 @@ pub fn config(dir: &Path, extras: &[(&str, &str)]) -> Config {
     Config::de_fonte(dir, |nome| vars.get(nome).cloned()).expect("configuração de teste")
 }
 
+/// Banco migrado (vazio) em `dir/banco.db`.
+pub async fn banco_vazio(dir: &Path) -> sqlx::SqlitePool {
+    let pool = dfe_api::db::criar(&dir.join("banco.db")).await.unwrap();
+    dfe_api::db::migrar(&pool).await.unwrap();
+    pool
+}
+
+/// Roteador com configuração de teste e banco vazio em `dir`.
+pub async fn app(dir: &Path, extras: &[(&str, &str)]) -> Router {
+    let pool = banco_vazio(dir).await;
+    dfe_api::rotas::router(dfe_api::estado::Estado::new(config(dir, extras), pool))
+}
+
 /// Pedido com `Host` permitido; `token` = `None` não manda `Authorization`.
 pub fn pedido(metodo: Method, uri: &str, token: Option<&str>) -> axum::http::request::Builder {
     let mut b = Request::builder()
