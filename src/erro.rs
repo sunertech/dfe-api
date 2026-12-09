@@ -122,6 +122,29 @@ impl From<sqlx::Error> for ErroApi {
     }
 }
 
+/// Erro da DFe-Lib antes de a nota existir (verificação, cálculo, montagem).
+impl From<dfe::Erro> for ErroApi {
+    fn from(e: dfe::Erro) -> Self {
+        use dfe::provedor::ErroProvedor;
+        match e {
+            dfe::Erro::Validacao(violacoes) => Self::validacao(
+                violacoes
+                    .into_iter()
+                    .map(|v| ErroCampo::new(v.campo, v.mensagem))
+                    .collect(),
+            ),
+            dfe::Erro::Valor(v) => Self::campo("nota", v.to_string()),
+            dfe::Erro::Provedor(ErroProvedor::NaoEncontrado(m)) => {
+                Self::campo("nota", format!("não encontrado nas tabelas: {m}"))
+            }
+            dfe::Erro::Provedor(e) => Self::Indisponivel(e.to_string()),
+            dfe::Erro::Certificado(m) => Self::Indisponivel(format!("certificado: {m}")),
+            dfe::Erro::Comunicacao(e) => Self::Indisponivel(format!("SEFAZ indisponível: {e}")),
+            outro => Self::Interno(outro.to_string()),
+        }
+    }
+}
+
 impl From<crate::seguranca::cripto::ErroCripto> for ErroApi {
     fn from(e: crate::seguranca::cripto::ErroCripto) -> Self {
         Self::Indisponivel(e.to_string())

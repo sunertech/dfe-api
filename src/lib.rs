@@ -3,6 +3,7 @@
 
 pub mod config;
 pub mod db;
+pub mod dominio;
 pub mod erro;
 pub mod estado;
 pub mod logs;

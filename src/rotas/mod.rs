@@ -5,6 +5,7 @@
 //! quais rotas existem).
 
 pub mod cadastros;
+pub mod comercial;
 pub mod emitentes;
 pub mod extrair;
 pub mod referencia;
@@ -45,6 +46,7 @@ pub fn router(estado: AppState) -> Router {
         )
         .merge(referencia::rotas())
         .merge(emitentes::rotas())
+        .merge(comercial::rotas())
         .fallback(nao_encontrado)
         .layer(from_fn_with_state(estado.clone(), token::exigir_token));
 
