@@ -137,7 +137,8 @@ DFe-API/
 │   │   ├── emissao.rs              # verificar → reservar → preparar → assinar → VALIDAR (XSD) → PERSISTIR → transmitir
 │   │   ├── contingencia.rs         # política de entrada/saída
 │   │   ├── reconciliacao.rs        # notas incertas, duplicidade, substituição (110112)
-│   │   ├── eventos.rs              # cancelamento, CC-e
+│   │   ├── eventos.rs              # envio de eventos e efeito deles na nota
+│   │   ├── cancelamento.rs         # nota e venda
 │   │   ├── inutilizacao.rs         # manual + lacunas
 │   │   ├── alertas.rs, notificacoes.rs   # alertas e notificações em tempo real
 │   │   ├── documentos.rs           # cupom NFC-e (dados/linhas/PDF), DANFE NF-e (PDF) e comprovante não fiscal (Formatador da Lib)
@@ -179,7 +180,7 @@ DFe-API/
 │   ├── vendas.rs
 │   ├── emissao.rs                  # inclui o cupom em linhas na resposta e a numeração concorrente
 │   ├── reemissao.rs
-│   ├── notificacoes.rs
+│   ├── notificacoes.rs, cancelamento.rs, inutilizacao.rs
 │   ├── sincronizacao.rs            # transmissão das pendentes, monitor da SEFAZ, retomada depois de queda
 │   ├── contingencia.rs
 │   └── reconciliacao.rs

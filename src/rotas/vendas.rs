@@ -4,18 +4,16 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::extrair::{Consulta, Corpo, Id, Lista, Paginacao};
 use crate::db::repositorio::notas::{self, Nota};
-use crate::db::repositorio::validacao::Erros;
 use crate::db::repositorio::vendas::{
-    self, AlteracaoItem, AlteracaoVenda, EstadoVenda, FiltroVendas, ItemVenda, NovoItem,
-    NovoPagamento, PagamentoVenda, Venda, VendaCompleta,
+    self, AlteracaoItem, AlteracaoVenda, FiltroVendas, ItemVenda, NovoItem, NovoPagamento,
+    PagamentoVenda, Venda, VendaCompleta,
 };
 use crate::erro::ErroApi;
 use crate::estado::AppState;
-use crate::tempo::Instante;
 
 /// Rotas.
 pub fn rotas() -> Router<AppState> {
@@ -32,7 +30,6 @@ pub fn rotas() -> Router<AppState> {
             "/v1/vendas/{id}/pagamentos/{pagamento_id}",
             delete(estornar_pagamento),
         )
-        .route("/v1/vendas/{id}/cancelar", post(cancelar))
 }
 
 async fn listar(
@@ -115,33 +112,4 @@ async fn estornar_pagamento(
 ) -> Result<StatusCode, ErroApi> {
     vendas::estornar_pagamento(&estado, id, pagamento).await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Cancelamento {
-    motivo: String,
-}
-
-#[derive(Serialize)]
-struct VendaCancelada {
-    venda: VendaCompleta,
-}
-
-async fn cancelar(
-    State(estado): State<AppState>,
-    Id(id): Id,
-    Corpo(mut pedido): Corpo<Cancelamento>,
-) -> Result<Json<VendaCancelada>, ErroApi> {
-    let mut e = Erros::new();
-    e.texto("motivo", &mut pedido.motivo, 255);
-    e.concluir()?;
-    if vendas::venda(&estado.pool, id).await?.estado == EstadoVenda::Cancelada {
-        return Err(ErroApi::Conflito(format!("a venda {id} já está cancelada")));
-    }
-    let mut tx = estado.pool.begin_with("BEGIN IMMEDIATE").await?;
-    vendas::cancelar(&mut tx, id, &pedido.motivo, Instante(estado.agora())).await?;
-    tx.commit().await?;
-    let venda = vendas::completa(&estado.pool, id).await?;
-    Ok(Json(VendaCancelada { venda }))
 }

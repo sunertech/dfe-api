@@ -18,6 +18,7 @@ use crate::db::repositorio::notas::{self, Dono, Mudanca, Nota, Situacao, TipoEmi
 use crate::db::repositorio::tarefas::{self, Desfecho, NovaTarefa, TipoTarefa};
 use crate::erro::ErroApi;
 use crate::estado::{AppState, Trava};
+use crate::tempo::Instante;
 
 /// Espera antes da primeira consulta: dá tempo de a SEFAZ terminar.
 const ESPERA_CONSULTA: i64 = 10;
@@ -223,6 +224,8 @@ async fn aplicar(
     tabela_alertas::resolver_tipo(&estado.pool, ALERTA_INCERTA, Some(nota.id)).await?;
     if mudou {
         notificacoes::nota(estado, nota.id).await;
+        tarefas::antecipar(&estado.pool, nota.id, Instante(estado.agora())).await?;
+        estado.sinais.fila.notify_one();
         estado.sinais.reconciliador.notify_one();
     }
     Ok(mudou)

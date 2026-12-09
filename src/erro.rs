@@ -57,11 +57,11 @@ pub enum ErroApi {
     /// `409` com `Retry-After`: em andamento por outro caminho.
     #[error("{0}")]
     Ocupado(String),
-    /// `422`: a SEFAZ recusou a nota.
+    /// `422`: a SEFAZ recusou a nota, o evento ou a inutilização.
     #[error("{motivo}")]
     Rejeicao {
-        /// Nota.
-        nota_id: i64,
+        /// Nota (ausente na inutilização).
+        nota_id: Option<i64>,
         /// `cStat`.
         cstat: Option<i64>,
         /// `xMotivo`.
@@ -229,7 +229,9 @@ impl ErroApi {
                 cstat,
                 motivo,
             } => {
-                corpo["nota_id"] = (*nota_id).into();
+                if let Some(id) = nota_id {
+                    corpo["nota_id"] = (*id).into();
+                }
                 corpo["cstat"] = json!(cstat);
                 corpo["motivo"] = motivo.as_str().into();
             }

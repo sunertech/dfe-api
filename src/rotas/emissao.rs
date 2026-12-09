@@ -95,7 +95,7 @@ pub async fn responder(
         Situacao::Autorizada | Situacao::Contingencia => StatusCode::CREATED,
         Situacao::Rejeitada | Situacao::Denegada => {
             return Err(ErroApi::Rejeicao {
-                nota_id,
+                nota_id: Some(nota_id),
                 cstat: nota.cstat,
                 motivo: nota.motivo.unwrap_or_default(),
             });
@@ -262,18 +262,6 @@ async fn finalizar(
     .await
 }
 
-/// Situações em que a nota não vale mais e a venda pode ter outra.
-fn sem_efeito(situacao: Situacao) -> bool {
-    matches!(
-        situacao,
-        Situacao::Descartada
-            | Situacao::Inutilizada
-            | Situacao::Cancelada
-            | Situacao::Substituida
-            | Situacao::Denegada
-    )
-}
-
 /// Fecha a venda e emite a nota.
 async fn finalizar_venda(
     estado: &AppState,
@@ -292,7 +280,7 @@ async fn finalizar_venda(
     if let Some(nota) = notas::da_venda(&estado.pool, id)
         .await?
         .iter()
-        .find(|n| !sem_efeito(n.situacao))
+        .find(|n| !n.situacao.sem_efeito())
     {
         return Err(ErroApi::Conflito(format!(
             "a venda {id} já tem a nota {} ({})",

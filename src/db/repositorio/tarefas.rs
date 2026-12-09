@@ -213,6 +213,19 @@ pub async fn mudar(
     Ok(())
 }
 
+/// Executa já as tarefas pendentes da nota: o que elas esperavam aconteceu.
+pub async fn antecipar(pool: &SqlitePool, nota_id: i64, agora: Instante) -> Result<(), ErroApi> {
+    sqlx::query(
+        "UPDATE tarefas SET executar_apos = min(executar_apos, ?)
+         WHERE nota_id = ? AND estado = 'pendente'",
+    )
+    .bind(agora)
+    .bind(nota_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Cancela as tarefas que dependem de uma que não deu certo.
 pub async fn cancelar_orfas(pool: &SqlitePool) -> Result<(), ErroApi> {
     sqlx::query(

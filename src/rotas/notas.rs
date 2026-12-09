@@ -104,7 +104,7 @@ pub async fn responder(estado: &AppState, id: i64) -> Result<(StatusCode, Json<N
     let nota = notas::nota(&estado.pool, id).await?;
     match nota.situacao {
         Situacao::Rejeitada | Situacao::Denegada => Err(ErroApi::Rejeicao {
-            nota_id: id,
+            nota_id: Some(id),
             cstat: nota.cstat,
             motivo: nota.motivo.unwrap_or_default(),
         }),

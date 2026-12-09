@@ -50,6 +50,21 @@ impl Erros {
         }
     }
 
+    /// Justificativa que vai no XML: de 15 caracteres ao máximo, só com o que o XSD aceita.
+    pub fn justificativa(&mut self, campo: &str, valor: &mut String, maximo: usize) {
+        self.texto(campo, valor, maximo);
+        self.exigir(
+            valor.is_empty() || valor.chars().count() >= 15,
+            campo,
+            "ao menos 15 caracteres",
+        );
+        self.exigir(
+            valor.chars().all(|c| (' '..='ÿ').contains(&c)),
+            campo,
+            "só letras, números e pontuação comuns, numa linha",
+        );
+    }
+
     /// Texto opcional: tira os espaços das pontas; vazio vira ausente.
     pub fn opcional(&mut self, campo: &str, valor: &mut Option<String>, maximo: usize) {
         *valor = valor

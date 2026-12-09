@@ -19,6 +19,7 @@ use crate::db::repositorio::emitentes::{Emitente, Serie};
 use crate::db::repositorio::notas::{
     self, Assinatura, Dono, Mudanca, Nota, NovaNota, Situacao, TipoEmissao, TipoXml,
 };
+use crate::db::repositorio::tarefas;
 use crate::db::repositorio::vendas;
 use crate::db::tipos::{Ambiente, Modelo};
 use crate::erro::ErroApi;
@@ -468,6 +469,11 @@ pub async fn concluir_envio(
     notificacoes::nota(estado, id).await;
     if let Envio::Respondido(situacao) = envio {
         avisar(estado, id, situacao).await?;
+    }
+    if matches!(envio, Envio::Respondido(Situacao::Autorizada)) {
+        // Pode haver um cancelamento à espera.
+        tarefas::antecipar(&estado.pool, id, Instante(estado.agora())).await?;
+        estado.sinais.fila.notify_one();
     }
     // Pode haver o que consultar (incerta) ou substituir (autorizada).
     estado.sinais.reconciliador.notify_one();

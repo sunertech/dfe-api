@@ -88,18 +88,8 @@ pub async fn abrir_manual(
 ) -> Result<Contingencia, ErroApi> {
     let emitente = emitentes::do_pedido(&estado.pool, pedido.emitente_id).await?;
     let mut e = Erros::new();
-    e.texto("motivo", &mut pedido.motivo, 256);
-    e.exigir(
-        pedido.motivo.chars().count() >= 15,
-        "motivo",
-        "ao menos 15 caracteres",
-    );
     // Um caractere que o XSD não aceita impediria toda emissão.
-    e.exigir(
-        pedido.motivo.chars().all(|c| (' '..='ÿ').contains(&c)),
-        "motivo",
-        "só letras, números e pontuação comuns, numa linha",
-    );
+    e.justificativa("motivo", &mut pedido.motivo, 256);
     let tipo = match (pedido.modelo, pedido.tipo) {
         (Modelo::Nfce, None | Some(TipoContingencia::Offline)) => Some(TipoContingencia::Offline),
         (Modelo::Nfe, None) => Svc::padrao(emitente.dados.uf(estado).await?).map(|svc| match svc {

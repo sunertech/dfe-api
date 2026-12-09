@@ -5,7 +5,7 @@ use chrono::Duration;
 use crate::db::repositorio::alertas::Severidade;
 use crate::db::repositorio::tarefas::{self, Desfecho, EstadoTarefa, Tarefa, TipoTarefa};
 use crate::dominio::reconciliacao::{self, ALERTA_INCERTA};
-use crate::dominio::{alertas, emissao::Envio};
+use crate::dominio::{alertas, cancelamento, emissao::Envio};
 use crate::erro::ErroApi;
 use crate::estado::AppState;
 use crate::tempo::Instante;
@@ -71,9 +71,13 @@ async fn executar(estado: &AppState, t: &Tarefa) -> Result<Desfecho, ErroApi> {
             let nota = t.nota_id.ok_or_else(|| falta("nota"))?;
             transmitir(estado, nota).await
         }
-        TipoTarefa::Cancelar | TipoTarefa::Evento | TipoTarefa::Email | TipoTarefa::Backup => Ok(
-            Desfecho::Falhou(format!("tarefa {} ainda não existe", t.tipo)),
-        ),
+        TipoTarefa::Cancelar => {
+            let nota = t.nota_id.ok_or_else(|| falta("nota"))?;
+            cancelar(estado, t, nota).await
+        }
+        TipoTarefa::Evento | TipoTarefa::Email | TipoTarefa::Backup => Ok(Desfecho::Falhou(
+            format!("tarefa {} ainda não existe", t.tipo),
+        )),
     }
 }
 
@@ -88,6 +92,30 @@ async fn transmitir(estado: &AppState, nota: i64) -> Result<Desfecho, ErroApi> {
         s if s.pendente() => Desfecho::Adiar(format!("a nota está {s}")),
         s => Desfecho::Falhou(format!("a nota está {s}")),
     })
+}
+
+async fn cancelar(estado: &AppState, t: &Tarefa, nota: i64) -> Result<Desfecho, ErroApi> {
+    let justificativa = t
+        .parametros
+        .as_ref()
+        .and_then(|p| p["justificativa"].as_str())
+        .ok_or_else(|| ErroApi::Conflito(format!("a tarefa {} não tem justificativa", t.id)))?;
+    let erro = match cancelamento::cancelar_autorizada(estado, nota, justificativa).await {
+        Ok(_) => return Ok(Desfecho::Concluida),
+        Err(erro @ (ErroApi::Rejeicao { .. } | ErroApi::Conflito(_))) => erro.to_string(),
+        Err(outro) => return Err(outro),
+    };
+    let mensagem = format!("A nota {nota} foi autorizada, mas não pôde ser cancelada: {erro}");
+    let critico = Severidade::Critico;
+    alertas::abrir(
+        estado,
+        "cancelamento_recusado",
+        critico,
+        Some(nota),
+        mensagem,
+    )
+    .await;
+    Ok(Desfecho::Falhou(erro))
 }
 
 /// Grava o desfecho da tarefa.

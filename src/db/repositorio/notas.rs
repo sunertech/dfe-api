@@ -48,6 +48,18 @@ enum_texto! {
 }
 
 impl Situacao {
+    /// Não vale mais: a venda pode ter outra nota.
+    pub fn sem_efeito(self) -> bool {
+        matches!(
+            self,
+            Self::Descartada
+                | Self::Inutilizada
+                | Self::Cancelada
+                | Self::Substituida
+                | Self::Denegada
+        )
+    }
+
     /// Ainda depende da SEFAZ?
     pub fn pendente(self) -> bool {
         matches!(

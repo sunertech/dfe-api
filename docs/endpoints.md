@@ -29,7 +29,7 @@
 | GET | `/v1/sistema` | Versão, `iniciado_em`, `uptime_s`, `host_loopback`, `banco: {versao_migracao, banco_inicial: {gerado_em, versao_api, migracao} \| null}` (F1) e `cache` do `Provedor`: `{entradas, bytes, limite_bytes, acertos, faltas}` (F2). Também `emitentes` (ambiente e validade do certificado ativo), `contingencias_abertas`, `alertas_abertos` e `notas_pendentes` |
 | GET | `/v1/configuracoes` | Configurações de negócio (segredos omitidos) |
 | PATCH | `/v1/configuracoes` | Altera chaves (`timeout_nfce_ms`, `contingencia_automatica`, `prazo_contingencia_h`, `responsavel_tecnico`…) sem reiniciar; `null` volta ao padrão. `responsavel_tecnico_csrt` é somente escrita (o GET mostra `responsavel_tecnico_csrt_configurado`). Lista e padrões em [`banco.md`](banco.md) §8 |
-| GET | `/v1/alertas` | `?resolvidos=false&severidade=critico&tipo=`. Tipos: `rejeicao_contingencia`, `numero_duplicado`, `falha_xsd`, `protocolo_divergente`, `prazo_contingencia`, `nota_incerta`, `substituicao_recusada`, `inutilizacao_recusada`, `tarefa_falhou` |
+| GET | `/v1/alertas` | `?resolvidos=false&severidade=critico&tipo=`. Tipos: `rejeicao_contingencia`, `numero_duplicado`, `falha_xsd`, `protocolo_divergente`, `prazo_contingencia`, `nota_incerta`, `substituicao_recusada`, `inutilizacao_recusada`, `cancelamento_recusado`, `tarefa_falhou` |
 | POST | `/v1/alertas/{id}/resolver` | Marca como resolvido |
 | POST | `/v1/backups` | Gera backup agora (`VACUUM INTO`) |
 | GET | `/v1/backups` | Lista backups |
@@ -63,7 +63,7 @@
 | GET | `/v1/emitentes/{id}/series` | Séries por modelo/ambiente |
 | POST | `/v1/emitentes/{id}/series` | `{modelo, ambiente, serie, proximo_numero}` |
 | PATCH | `/v1/series/{id}` | Ajusta `proximo_numero` (**nunca** para número já usado) ou desativa |
-| GET | `/v1/series/{id}/lacunas` | Números reservados e não resolvidos, sugeridos para inutilização |
+| GET | `/v1/series/{id}/lacunas` | Números a resolver: `[{numero_inicial, numero_final, situacao, nota_id}]`, `situacao` ∈ `sem_nota` (pulado), `rejeitada`, `descartada` |
 | GET | `/v1/emitentes/{id}/autorizados-xml` | Lista `autXML` |
 | PUT | `/v1/emitentes/{id}/autorizados-xml` | Substitui a lista |
 
@@ -126,7 +126,7 @@ CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&arquivados=&pagina=`, 
 | POST | `/v1/vendas/{id}/pagamentos` | Adiciona pagamento |
 | DELETE | `/v1/vendas/{id}/pagamentos/{pagamento_id}` | Estorna pagamento (só `aberta`) |
 | POST | `/v1/vendas/{id}/finalizar` **[I]** | `{emitir: "nfce"\|"nfe"\|"nenhum", cupom: "linhas"\|"dados"\|"nenhum", colunas?, colunas_condensado?, destinatario?}` → venda + nota (+ cupom na NFC-e). `409` se a venda já tem nota que vale (rejeitada: `/reemitir` ou `/descartar`). Venda fechada com `nenhum` pode ser documentada depois |
-| POST | `/v1/vendas/{id}/cancelar` **[I]** | `{motivo}`: cancela a venda; nota autorizada → evento 110111; nota em contingência → tarefas transmitir → cancelar |
+| POST | `/v1/vendas/{id}/cancelar` **[I]** | `{motivo}`: cancela a venda; nota autorizada → evento 110111 (`200`); nota ainda sem resposta da SEFAZ → tarefas transmitir → cancelar (`202`); nota rejeitada → descartada. Com nota, o `motivo` vai no evento (15 a 255 caracteres). Se a SEFAZ recusar (`422`), a venda fica como está |
 | GET | `/v1/vendas/{id}/comprovante` | Comprovante **não fiscal** (pré-conta/conferência): `?formato=linhas` (padrão, mesmo contrato de linhas do cupom) \| `pdf`; `colunas` do caixa ou da query |
 
 ## 9. Documentos fiscais (notas)
@@ -151,7 +151,7 @@ CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&arquivados=&pagina=`, 
 | POST | `/v1/notas/{id}/consultar` | Consulta na SEFAZ e acerta a situação local → `{nota, sefaz: {situacao, cstat, motivo}}`, `situacao` ∈ `autorizada`, `cancelada`, `denegada`, `inexistente`, `outra` |
 | POST | `/v1/notas/{id}/reemitir` **[I]** | Nota `rejeitada`: `{correcoes?, remontar?}` e reenvia com **o mesmo número**. `correcoes` é um *merge patch* sobre o `/payload` (modelo, série, número, código e emissão não mudam); `remontar: true` refaz a nota a partir da venda, com o cadastro de hoje. Aceita as opções do cupom e responde como a emissão. Correção inválida → `400`, sem mudar a nota |
 | POST | `/v1/notas/{id}/descartar` | Nota `rejeitada`/`criada`/`assinada`, nunca autorizada: abandona, libera a venda para outra nota e agenda inutilização do número |
-| POST | `/v1/notas/{id}/cancelar` **[I]** | `{justificativa}` (15–255 caracteres): evento 110111 |
+| POST | `/v1/notas/{id}/cancelar` **[I]** | `{justificativa}` (15–255 caracteres): evento 110111 → `200`; `202` com as tarefas, se a nota ainda não foi autorizada; `409` fora do prazo (`prazo_cancelamento_*`); `422` recusado pela SEFAZ; `503` sem resposta (pode repetir) |
 | POST | `/v1/notas/{id}/cancelar-substituicao` **[I]** | NFC-e: `{chave_substituta, justificativa}`: evento 110112 (normalmente automático pelo reconciliador) |
 | POST | `/v1/notas/{id}/carta-correcao` **[I]** | NF-e: `{texto}`: evento 110110 (sequência automática) |
 | POST | `/v1/notas/{id}/eventos` **[I]** | NF-e: evento RTC genérico `{tipo, dados}`. *(Fora do v1: entra conforme a Lib for suportando cada evento)* |
@@ -163,7 +163,7 @@ CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&arquivados=&pagina=`, 
 | Método | Rota | Descrição |
 |---|---|---|
 | GET | `/v1/inutilizacoes` | `?situacao=&de=&ate=` |
-| POST | `/v1/inutilizacoes` **[I]** | `{emitente_id?, modelo, serie, numero_inicial, numero_final, justificativa}`. `409` se a faixa contém nota autorizada/contingência |
+| POST | `/v1/inutilizacoes` **[I]** | `{emitente_id?, modelo, serie, numero_inicial, numero_final, justificativa}` (até 10.000 números) → `201` homologada, `202` sem resposta (a fila tenta de novo), `422` recusada. `409` se a faixa contém nota que não seja rejeitada ou descartada. Se a faixa inclui o próximo número da série, ela avança |
 | GET | `/v1/inutilizacoes/{id}` | |
 | GET | `/v1/inutilizacoes/{id}/xml` | XML processado |
 

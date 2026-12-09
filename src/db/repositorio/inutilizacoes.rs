@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 
 use super::cadastro::{inexistente, paginar};
+use super::emitentes::Serie;
 use super::vendas::filtrar_periodo;
 use crate::db::tipos::{Ambiente, Modelo, enum_texto};
 use crate::erro::ErroApi;
@@ -158,6 +159,56 @@ pub async fn inutilizacao(pool: &SqlitePool, id: i64) -> Result<Inutilizacao, Er
         .fetch_optional(pool)
         .await?
         .ok_or_else(|| inexistente("inutilização", id))
+}
+
+/// Números que faltam numa série.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, FromRow)]
+pub struct Lacuna {
+    /// Primeiro número.
+    pub numero_inicial: i64,
+    /// Último número.
+    pub numero_final: i64,
+    /// `sem_nota` (número pulado) ou a situação da nota (`rejeitada`, `descartada`).
+    pub situacao: String,
+    /// Nota.
+    pub nota_id: Option<i64>,
+}
+
+/// Números que a série pulou, ou cuja nota não foi autorizada, e que não foram inutilizados.
+pub async fn lacunas(pool: &SqlitePool, s: &Serie) -> Result<Vec<Lacuna>, ErroApi> {
+    Ok(sqlx::query_as(
+        "WITH da_serie AS (
+             SELECT id, numero, situacao FROM notas
+             WHERE emitente_id = ?1 AND modelo = ?2 AND ambiente = ?3 AND serie = ?4),
+         feitas AS (
+             SELECT numero_inicial, numero_final FROM inutilizacoes
+             WHERE emitente_id = ?1 AND modelo = ?2 AND ambiente = ?3 AND serie = ?4
+               AND situacao IN ('pendente', 'homologada')),
+         ocupados (inicial, ultimo) AS (
+             SELECT numero, numero FROM da_serie
+             UNION ALL SELECT numero_inicial, numero_final FROM feitas
+             UNION ALL SELECT ?5, ?5),
+         anteriores AS (
+             SELECT inicial, MAX(ultimo) OVER (ORDER BY inicial, ultimo
+                 ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS ate
+             FROM ocupados)
+         SELECT ate + 1 AS numero_inicial, inicial - 1 AS numero_final,
+             'sem_nota' AS situacao, NULL AS nota_id
+         FROM anteriores WHERE inicial > ate + 1 AND inicial <= ?5
+         UNION ALL
+         SELECT numero, numero, situacao, id FROM da_serie
+         WHERE situacao IN ('rejeitada', 'descartada')
+           AND NOT EXISTS (SELECT 1 FROM feitas
+                           WHERE da_serie.numero BETWEEN numero_inicial AND numero_final)
+         ORDER BY 1",
+    )
+    .bind(s.emitente_id)
+    .bind(s.modelo)
+    .bind(s.ambiente)
+    .bind(s.serie)
+    .bind(s.proximo_numero)
+    .fetch_all(pool)
+    .await?)
 }
 
 /// Filtro da lista.
