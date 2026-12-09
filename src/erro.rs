@@ -78,6 +78,12 @@ pub enum ErroApi {
     /// `413`: corpo maior que o limite.
     #[error("corpo maior que o limite da rota")]
     CorpoGrande,
+    /// `429`: cedo demais para consultar a SEFAZ de novo.
+    #[error("consultado há pouco: espere {espera_s} s (a SEFAZ bloqueia o consumo indevido)")]
+    CedoDemais {
+        /// Segundos a esperar.
+        espera_s: i64,
+    },
     /// `503`.
     #[error("{0}")]
     Indisponivel(String),
@@ -122,6 +128,7 @@ impl ErroApi {
             Self::Ocupado(_) => StatusCode::CONFLICT,
             Self::Rejeicao { .. } | Self::Xsd { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             Self::CorpoGrande => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::CedoDemais { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::Indisponivel(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Interno(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -138,6 +145,7 @@ impl ErroApi {
             Self::Rejeicao { .. } => ("rejeicao-sefaz", "Rejeição da SEFAZ"),
             Self::Xsd { .. } => ("validacao-xsd", "XML inválido"),
             Self::CorpoGrande => ("corpo-grande", "Corpo grande demais"),
+            Self::CedoDemais { .. } => ("cedo-demais", "Cedo demais"),
             Self::Indisponivel(_) => ("indisponivel", "Serviço indisponível"),
             Self::Interno(_) => ("interno", "Erro interno"),
         }
@@ -252,6 +260,9 @@ impl IntoResponse for ErroApi {
             }
             Self::Ocupado(_) => {
                 cabecalhos.insert(header::RETRY_AFTER, HeaderValue::from_static("2"));
+            }
+            Self::CedoDemais { espera_s } => {
+                cabecalhos.insert(header::RETRY_AFTER, HeaderValue::from(espera_s));
             }
             _ => {}
         }

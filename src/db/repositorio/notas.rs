@@ -47,6 +47,16 @@ enum_texto! {
     }
 }
 
+impl Situacao {
+    /// Ainda depende da SEFAZ?
+    pub fn pendente(self) -> bool {
+        matches!(
+            self,
+            Self::Criada | Self::Assinada | Self::Transmitindo | Self::Contingencia | Self::Incerta
+        )
+    }
+}
+
 enum_texto! {
     /// Forma de emissão.
     TipoEmissao {

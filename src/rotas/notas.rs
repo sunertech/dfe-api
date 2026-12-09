@@ -1,20 +1,22 @@
 //! Consulta às notas e documentos auxiliares (`docs/endpoints.md` §9).
 
 use axum::extract::{Path, State};
-use axum::http::{HeaderValue, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::extrair::{Consulta, Id, Lista, Paginacao};
-use crate::db::repositorio::notas::{self, Dono, FiltroNotas, Historico, Nota, TipoXml};
+use crate::db::repositorio::notas::{self, Dono, FiltroNotas, Historico, Nota, Situacao, TipoXml};
 use crate::db::repositorio::vendas;
 use crate::dominio::configuracoes::FormatoCupom;
-use crate::dominio::{documentos, reemissao};
+use crate::dominio::{contingencia, documentos, reemissao};
 use crate::erro::ErroApi;
 use crate::estado::AppState;
+use crate::tempo::Instante;
+use crate::worker::sincronizador;
 
 /// Rotas.
 pub fn rotas() -> Router<AppState> {
@@ -27,6 +29,8 @@ pub fn rotas() -> Router<AppState> {
         .route("/v1/notas/{id}/historico", get(historico))
         .route("/v1/notas/{id}/payload", get(payload))
         .route("/v1/notas/{id}/descartar", post(descartar))
+        .route("/v1/notas/{id}/transmitir", post(transmitir))
+        .route("/v1/notas/pendentes", get(pendentes))
         .route("/v1/vendas/{id}/comprovante", get(comprovante))
 }
 
@@ -52,6 +56,78 @@ async fn payload(
 
 async fn descartar(State(estado): State<AppState>, Id(id): Id) -> Result<Json<Nota>, ErroApi> {
     reemissao::descartar(&estado, id).await.map(Json)
+}
+
+/// Transmite agora uma nota `assinada` ou em `contingencia`.
+async fn transmitir(
+    State(estado): State<AppState>,
+    Id(id): Id,
+) -> Result<(StatusCode, Json<Nota>), ErroApi> {
+    let nota = notas::nota(&estado.pool, id).await?;
+    let pendentes = [Situacao::Criada, Situacao::Assinada, Situacao::Contingencia];
+    reemissao::exigir(&nota, &pendentes)?;
+    // Numa tarefa própria: quem pediu pode desistir de esperar.
+    let e = estado.clone();
+    tokio::spawn(async move { sincronizador::transmitir(&e, id).await })
+        .await
+        .map_err(|e| ErroApi::Interno(e.to_string()))??
+        .ok_or_else(|| ErroApi::Ocupado(format!("a nota {id} está sendo processada")))?;
+    responder(&estado, id).await
+}
+
+/// Situação da nota depois de falar com a SEFAZ: `200` resolvida, `202` ainda pendente,
+/// `422` recusada.
+pub async fn responder(estado: &AppState, id: i64) -> Result<(StatusCode, Json<Nota>), ErroApi> {
+    let nota = notas::nota(&estado.pool, id).await?;
+    match nota.situacao {
+        Situacao::Rejeitada | Situacao::Denegada => Err(ErroApi::Rejeicao {
+            nota_id: id,
+            cstat: nota.cstat,
+            motivo: nota.motivo.unwrap_or_default(),
+        }),
+        s if s.pendente() => Ok((StatusCode::ACCEPTED, Json(nota))),
+        _ => Ok((StatusCode::OK, Json(nota))),
+    }
+}
+
+/// Nota em contingência com o prazo de transmissão.
+#[derive(Serialize)]
+struct EmContingencia {
+    #[serde(flatten)]
+    nota: Nota,
+    prazo_ate: Instante,
+    segundos_restantes: i64,
+}
+
+/// O que ainda precisa ser resolvido.
+#[derive(Serialize)]
+struct Pendentes {
+    contingencia: Vec<EmContingencia>,
+    incertas: Vec<Nota>,
+    em_andamento: Vec<Nota>,
+    rejeitadas: Vec<Nota>,
+}
+
+async fn pendentes(State(estado): State<AppState>) -> Result<Json<Pendentes>, ErroApi> {
+    let de = async |situacoes: &[Situacao]| notas::por_situacao(&estado.pool, situacoes).await;
+    let contingencia = de(&[Situacao::Contingencia])
+        .await?
+        .into_iter()
+        .map(|nota| {
+            let prazo_ate = contingencia::prazo(&estado, &nota);
+            EmContingencia {
+                segundos_restantes: (prazo_ate.0 - estado.agora()).num_seconds(),
+                prazo_ate,
+                nota,
+            }
+        })
+        .collect();
+    Ok(Json(Pendentes {
+        contingencia,
+        incertas: de(&[Situacao::Incerta]).await?,
+        em_andamento: de(&[Situacao::Criada, Situacao::Assinada, Situacao::Transmitindo]).await?,
+        rejeitadas: de(&[Situacao::Rejeitada]).await?,
+    }))
 }
 
 async fn por_chave(

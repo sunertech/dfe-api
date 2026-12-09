@@ -41,7 +41,7 @@
 | Método | Rota | Descrição |
 |---|---|---|
 | GET | `/v1/sefaz/status` | Último status conhecido por órgão/modelo/ambiente (`sefaz_status`) |
-| POST | `/v1/sefaz/status/consultar` | `{emitente_id?, modelo}`: força a consulta (respeita o intervalo mínimo; `429` se cedo demais) |
+| POST | `/v1/sefaz/status/consultar` | `{emitente_id?, modelo}`: força a consulta (30 s de intervalo mínimo; `429` com `Retry-After` se cedo demais) |
 | GET | `/v1/sefaz/cadastro` | `?uf=&documento=`: consulta cadastro de contribuinte (NF-e, opcional) |
 | GET | `/v1/contingencias` | Histórico; `?abertas=true` |
 | POST | `/v1/contingencias` | Entrada manual: `{emitente_id?, modelo, tipo?: "offline"\|"svc_an"\|"svc_rs", motivo}` (15 a 256 caracteres; vai no `xJust`). Sem `tipo`: `offline` na NFC-e, o SVC da UF na NF-e. `409` se já há uma aberta no modelo. Só sai com `/encerrar` (a automática sai sozinha quando a SEFAZ volta) |
@@ -139,7 +139,7 @@ CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&arquivados=&pagina=`, 
 | GET | `/v1/notas` | `?modelo=&situacao=&serie=&numero=&venda_id=&de=&ate=&documento=` |
 | GET | `/v1/notas/{id}` | Detalhe + situação + protocolo + QR |
 | GET | `/v1/notas/chave/{chave}` | Busca por chave de acesso |
-| GET | `/v1/notas/pendentes` | Resumo da fila: em contingência (com prazo restante), incertas, rejeitadas, eventos pendentes |
+| GET | `/v1/notas/pendentes` | O que falta resolver: `contingencia` (com `prazo_ate` e `segundos_restantes`), `incertas`, `em_andamento` e `rejeitadas` |
 | GET | `/v1/notas/{id}/xml` | `?tipo=autorizado` (padrão, `procNFe`) \| `assinado` \| `retorno` → `application/xml` |
 | GET | `/v1/notas/{id}/cupom` | **NFC-e** ([contrato da Lib](../../DFe-Lib/docs/interfaces.md), §7), gerado do XML salvo. `?formato=linhas` (padrão, reimpressão; `&colunas=&colunas_condensado=` sobrescrevem as do caixa) \| `dados` \| `pdf` (80 mm, via do consumidor, para e-mail). `409` para outros modelos |
 | GET | `/v1/notas/{id}/danfe` | **NF-e:** DANFE A4 em PDF. **NFS-e:** DANFSe (PDF do ADN). `409` para NFC-e (use `/cupom`) |
@@ -147,7 +147,7 @@ CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&arquivados=&pagina=`, 
 | GET | `/v1/notas/{id}/payload` | *Snapshot* da nota (entidade `Nota` da Lib): é sobre ele que se aplicam as `correcoes` do `/reemitir` |
 | GET | `/v1/notas/{id}/eventos` | Eventos fiscais da nota |
 | POST | `/v1/notas/{id}/enviar-email` | *(fora do v1)* `{para}` com XML + PDF (cupom 80 mm na NFC-e, DANFE A4 na NF-e) |
-| POST | `/v1/notas/{id}/transmitir` | Força transmissão (`contingencia`, `assinada` travada) |
+| POST | `/v1/notas/{id}/transmitir` | Transmite agora (`criada`, `assinada` ou `contingencia`), mesmo com contingência aberta → `200` autorizada, `202` ainda sem resposta, `422` recusada |
 | POST | `/v1/notas/{id}/consultar` | Consulta na SEFAZ e reconcilia a situação local |
 | POST | `/v1/notas/{id}/reemitir` **[I]** | Nota `rejeitada`: `{correcoes?, remontar?}` e reenvia com **o mesmo número**. `correcoes` é um *merge patch* sobre o `/payload` (modelo, série, número, código e emissão não mudam); `remontar: true` refaz a nota a partir da venda, com o cadastro de hoje. Aceita as opções do cupom e responde como a emissão. Correção inválida → `400`, sem mudar a nota |
 | POST | `/v1/notas/{id}/descartar` | Nota `rejeitada`/`criada`/`assinada`, nunca autorizada: abandona, libera a venda para outra nota e agenda inutilização do número |
@@ -183,7 +183,7 @@ CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&arquivados=&pagina=`, 
 | GET | `/v1/tarefas/{id}` | |
 | POST | `/v1/tarefas/{id}/reexecutar` | Zera o backoff e agenda agora |
 | POST | `/v1/tarefas/{id}/cancelar` | Cancela a tarefa (não desfaz efeitos já ocorridos) |
-| POST | `/v1/sincronizar` | Dispara agora um ciclo do sincronizador + reconciliador |
+| POST | `/v1/sincronizar` | Dispara agora um ciclo do sincronizador + reconciliador → `202` |
 
 ## 13. Exportação e relatórios
 

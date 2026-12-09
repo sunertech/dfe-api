@@ -10,7 +10,7 @@ use dfe_api::db::inicial::{self, ler_arquivos};
 use dfe_api::db::referencia::{self, ErroImportacao, Opcoes, Tabela};
 use dfe_api::estado::Estado;
 use dfe_api::seguranca::{cripto, token};
-use dfe_api::{db, logs, rotas};
+use dfe_api::{db, logs, rotas, worker};
 
 /// Servidor fiscal local (NFC-e, NF-e, NFS-e).
 #[derive(Parser)]
@@ -117,13 +117,16 @@ fn servir() -> Result<(), Box<dyn std::error::Error>> {
         let estado = Estado::new(config, pool.clone());
         estado.carregar_configuracoes().await?;
         rotas::idempotencia::limpar_interrompidas(&pool).await?;
+        worker::retomar(&estado).await?;
         estado.preaquecer();
-        let app = rotas::router(estado);
+        let app = rotas::router(estado.clone());
         let ouvinte = tokio::net::TcpListener::bind(endereco).await?;
         tracing::info!(%endereco, versao = env!("CARGO_PKG_VERSION"), "dfe-api no ar");
+        let workers = worker::iniciar(&estado);
         axum::serve(ouvinte, app)
             .with_graceful_shutdown(sinal_de_parada())
             .await?;
+        workers.parar().await;
         pool.close().await;
         tracing::info!("dfe-api encerrado");
         Ok(())

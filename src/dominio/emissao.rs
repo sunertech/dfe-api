@@ -2,7 +2,7 @@
 //! validar no XSD → **gravar** → transmitir. Cada passo fica gravado antes do seguinte: se o
 //! processo cair, a nota é retomada do ponto em que parou.
 
-use dfe::comum::{ChaveAcesso, Modelo as ModeloLib, Valor};
+use dfe::comum::{ChaveAcesso, DataHora, Modelo as ModeloLib, Valor};
 use dfe::comunicacao::ErroComunicacao;
 use dfe::comunicacao::retorno::{self, Protocolo, RetornoAutorizacao};
 use dfe::entidade::{Emissao, FormaPagamento, Nota as NotaLib, Svc};
@@ -10,7 +10,7 @@ use dfe::operacao::{Contexto, NotaPreparada, XmlAssinado, XmlValidado};
 use sqlx::SqliteConnection;
 
 use super::contexto::{self, NOTA};
-use super::montagem::Montada;
+use super::montagem::{self, Montada};
 use super::{alertas, contingencia, numeracao};
 use crate::db::repositorio::alertas::Severidade;
 use crate::db::repositorio::cadastro::Registro;
@@ -158,6 +158,22 @@ pub async fn processar(
         Envio::Falha(erro) => em_contingencia(estado, ctx, id, preparada, &erro).await,
         Envio::Respondido(_) => Ok(id),
     }
+}
+
+/// Retoma uma nota `criada` que não chegou a ser assinada (o processo parou no meio).
+pub async fn retomar(estado: &AppState, registro: &Nota) -> Result<i64, ErroApi> {
+    let ctx = contexto::da_nota(estado, registro).await?;
+    let mut nota = notas::payload(&estado.pool, registro.id).await?;
+    if nota.emissao == Emissao::Normal {
+        // Ninguém viu a nota ainda: ela sai com a data de agora.
+        let agora = montagem::agora_do_emitente(estado, &nota.emitente).await?;
+        nota.data_emissao = DataHora::new(agora);
+        nota.codigo = None;
+    }
+    let mut conexao = estado.pool.acquire().await?;
+    notas::regravar(&mut conexao, registro.id, &nota).await?;
+    drop(conexao);
+    processar(estado, &ctx, registro.id, nota).await
 }
 
 /// Emite em contingência off-line a NFC-e que não conseguiu resposta da SEFAZ (plano §7.2).

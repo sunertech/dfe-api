@@ -9,5 +9,6 @@ pub mod emitentes;
 pub mod notas;
 pub mod perfis;
 pub mod produtos;
+pub mod sefaz_status;
 pub mod validacao;
 pub mod vendas;

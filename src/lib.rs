@@ -13,3 +13,4 @@ pub mod seguranca;
 pub mod tempo;
 pub mod texto;
 pub mod travas;
+pub mod worker;
