@@ -141,6 +141,8 @@ DFe-API/
 │   │   └── manutencao.rs           # backup, limpeza, alertas
 │   └── rotas/
 │       ├── mod.rs                  # Router /v1 + middlewares
+│       ├── extrair.rs              # corpo JSON, query, id e paginação com erro em problem+json
+│       ├── referencia.rs           # consultas às tabelas de referência (/v1/ncms, /v1/municipios…)
 │       ├── sistema.rs              # inclui SSE /v1/notificacoes
 │       ├── sefaz.rs
 │       ├── emitentes.rs
@@ -159,6 +161,7 @@ DFe-API/
 │   ├── banco_inicial.rs            # 1ª execução, migrações por cima, atualização por pacote
 │   ├── importacao.rs               # cada formato, erros por linha, transação, dados reais de dados/
 │   ├── provedor.rs                 # consultas contra o banco inicial + cache
+│   ├── consultas.rs                # rotas das tabelas de referência
 │   ├── emissao.rs                  # inclui o cupom em linhas na resposta
 │   ├── contingencia.rs
 │   ├── reconciliacao.rs
@@ -381,19 +384,21 @@ Desligamento gracioso: termina a tarefa em andamento e grava o estado antes de s
 
 ## 9. Etapas de implementação
 
-| # | Etapa | Depende da Lib | Pronto quando |
-|---|---|---|---|
-| F0 | Fundação: config, segurança (token/Host/CORS), erros, logs, `/v1/saude`, `/v1/sistema` | — | Sobe só com `.env` válido; 401 sem token; testes de autenticação |
-| F1 | Banco: migrações, `Escala4`, compressão gzip, `preparar-banco` (com NCM), cópia na 1ª execução, importação por tabela, atualização por pacote | — | `preparar-banco` gera o banco inicial a partir de `dados/`; instalação nova sobe copiando-o, sem importar nada; `/v1/tabelas` lista versões |
-| F2 | `ProvedorSqlite` com cache | E2 (traits) | Testes do Provedor contra o banco inicial (UF, município, endpoint, cClassTrib, alíquotas, NCM) e do cache (§10) |
-| F3 | Emissor e cadastros: emitentes, certificados (cifrados), séries, caixas, clientes, produtos, perfis tributários, formas | — | CRUDs completos; upload de `.pfx` valida titular/validade |
-| F4 | Vendas + emissão NFC-e normal + cupom (linhas, dados, PDF) | E5, E6 (cupom) | Venda finalizada e autorizada em homologação com o cupom em linhas na resposta; numeração concorrente sem buracos nem duplicatas |
-| F5 | Contingência, sincronizador, reconciliador, monitor | E6 | Testes com SEFAZ simulada: não chegou / timeout / duplicidade / 217 / 110112 |
-| F6 | Notificações SSE e alertas | — | PDV de teste recebe `nota.autorizada` de nota que estava em contingência |
-| F7 | Eventos (cancelamento), inutilização, exportação, relatórios | E5 | Cancelamento, inutilização e ZIP do contador |
-| F8 | NF-e 55 (SVC, CC-e, DANFE PDF) | E7 | Venda a CNPJ e devolução autorizadas |
-| F9 | NFS-e Nacional | E8 | DPS autorizada na produção restrita |
-| F10 | Instalação como serviço do Windows (`instalar-servico`) | — | Inicia com a máquina; reinicia sozinho após falha; ACL de `.env` e `storage/` |
+✅ = concluída (testes passando e binário release gerado).
+
+| # | Situação | Etapa | Depende da Lib | Pronto quando |
+|---|---|---|---|---|
+| F0 | ✅ | Fundação: config, segurança (token/Host/CORS), erros, logs, `/v1/saude`, `/v1/sistema` | — | Sobe só com `.env` válido; 401 sem token; testes de autenticação |
+| F1 | ✅ | Banco: migrações, `Escala4`, compressão gzip, `preparar-banco` (com NCM), cópia na 1ª execução, importação por tabela, atualização por pacote | — | `preparar-banco` gera o banco inicial a partir de `dados/`; instalação nova sobe copiando-o, sem importar nada; `/v1/tabelas` lista versões |
+| F2 | ✅ | `ProvedorSqlite` com cache | E2 (traits) | Testes do Provedor contra o banco inicial (UF, município, endpoint, cClassTrib, alíquotas, NCM) e do cache (§10) |
+| F3 |  | Emissor e cadastros: emitentes, certificados (cifrados), séries, caixas, clientes, produtos, perfis tributários, formas | — | CRUDs completos; upload de `.pfx` valida titular/validade |
+| F4 |  | Vendas + emissão NFC-e normal + cupom (linhas, dados, PDF) | E5, E6 (cupom) | Venda finalizada e autorizada em homologação com o cupom em linhas na resposta; numeração concorrente sem buracos nem duplicatas |
+| F5 |  | Contingência, sincronizador, reconciliador, monitor | E6 | Testes com SEFAZ simulada: não chegou / timeout / duplicidade / 217 / 110112 |
+| F6 |  | Notificações SSE e alertas | — | PDV de teste recebe `nota.autorizada` de nota que estava em contingência |
+| F7 |  | Eventos (cancelamento), inutilização, exportação, relatórios | E5 | Cancelamento, inutilização e ZIP do contador |
+| F8 |  | NF-e 55 (SVC, CC-e, DANFE PDF) | E7 | Venda a CNPJ e devolução autorizadas |
+| F9 |  | NFS-e Nacional | E8 | DPS autorizada na produção restrita |
+| F10 |  | Instalação como serviço do Windows (`instalar-servico`) | — | Inicia com a máquina; reinicia sozinho após falha; ACL de `.env` e `storage/` |
 
 Fora do v1 (endpoint já desenhado): envio da nota por e-mail.
 

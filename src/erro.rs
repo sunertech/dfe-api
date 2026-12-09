@@ -50,6 +50,9 @@ pub enum ErroApi {
     /// `409`.
     #[error("{0}")]
     Conflito(String),
+    /// `413`: corpo maior que o limite.
+    #[error("corpo maior que o limite da rota")]
+    CorpoGrande,
     /// `503`.
     #[error("{0}")]
     Indisponivel(String),
@@ -68,6 +71,11 @@ impl ErroApi {
         Self::Validacao { detalhe, erros }
     }
 
+    /// Erro de validação de um campo só.
+    pub fn campo(campo: impl Into<String>, mensagem: impl Into<String>) -> Self {
+        Self::validacao(vec![ErroCampo::new(campo, mensagem)])
+    }
+
     /// Status HTTP.
     pub fn status(&self) -> StatusCode {
         match self {
@@ -76,6 +84,7 @@ impl ErroApi {
             Self::HostNaoPermitido => StatusCode::FORBIDDEN,
             Self::NaoEncontrado(_) => StatusCode::NOT_FOUND,
             Self::Conflito(_) => StatusCode::CONFLICT,
+            Self::CorpoGrande => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Indisponivel(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Interno(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -88,9 +97,24 @@ impl ErroApi {
             Self::HostNaoPermitido => ("host-nao-permitido", "Host não permitido"),
             Self::NaoEncontrado(_) => ("nao-encontrado", "Não encontrado"),
             Self::Conflito(_) => ("conflito", "Conflito"),
+            Self::CorpoGrande => ("corpo-grande", "Corpo grande demais"),
             Self::Indisponivel(_) => ("indisponivel", "Serviço indisponível"),
             Self::Interno(_) => ("interno", "Erro interno"),
         }
+    }
+}
+
+impl From<sqlx::Error> for ErroApi {
+    fn from(e: sqlx::Error) -> Self {
+        Self::Interno(e.to_string())
+    }
+}
+
+/// JSON guardado pela própria API que não lê de volta (o corpo do pedido passa por
+/// `rotas::extrair`).
+impl From<serde_json::Error> for ErroApi {
+    fn from(e: serde_json::Error) -> Self {
+        Self::Interno(e.to_string())
     }
 }
 

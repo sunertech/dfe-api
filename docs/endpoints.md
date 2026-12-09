@@ -26,7 +26,7 @@
 | Método | Rota | Descrição |
 |---|---|---|
 | GET | `/v1/saude` | **Público.** `{"status":"ok"}`. Só liveness, sem dados |
-| GET | `/v1/sistema` | Versão, `iniciado_em`, `uptime_s`, `host_loopback`, `banco: {versao_migracao, banco_inicial: {gerado_em, versao_api, migracao} \| null}` (F1). Depois: ambiente por emitente, estado dos workers, contingências abertas, validade do certificado ativo, cache do `Provedor` (`entradas`, `bytes`, `limite_bytes`, `acertos`, `faltas`) |
+| GET | `/v1/sistema` | Versão, `iniciado_em`, `uptime_s`, `host_loopback`, `banco: {versao_migracao, banco_inicial: {gerado_em, versao_api, migracao} \| null}` (F1) e `cache` do `Provedor`: `{entradas, bytes, limite_bytes, acertos, faltas}` (F2). Depois: ambiente por emitente, estado dos workers, contingências abertas, validade do certificado ativo |
 | GET | `/v1/configuracoes` | Configurações de negócio (segredos omitidos) |
 | PATCH | `/v1/configuracoes` | Altera chaves (`timeout_nfce_ms`, `contingencia_automatica`, `prazo_contingencia_h`, `responsavel_tecnico`…) sem reiniciar |
 | GET | `/v1/alertas` | `?resolvidos=false&severidade=critico` |
@@ -97,14 +97,14 @@ CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&pagina=`, `POST /v1/{r
 | GET | `/v1/tabelas` | Lista das 10 tabelas de referência: `tabela`, `versao` (`null` = nunca importada), `fonte`, `registros`, `importado_em` (UTC) |
 | POST | `/v1/tabelas/{tabela}/importar` | `multipart`: um ou mais `arquivo` e, opcionais, `versao`, `fonte` e `uf`. `tabela` ∈ `ufs`, `municipios`, `paises`, `cfops`, `ncms` (JSON oficial do Siscomex), `webservices`, `ibpt` (CSV oficial, um por UF; UF pelo nome `TabelaIBPTax{UF}…` ou pelo campo `uf`), `cclass_trib`, `aliquotas_ibscbs`, `servicos_nacionais`; formatos em `dados/ORIGEM.md`. Limite de 128 MB. Transacional (no IBPT, só as UFs enviadas); limpa o cache do `Provedor`. Resposta: `{tabela, versao, fonte, importados, registros}`. `400` com `erros[].campo` = `arquivo:linha`; `404` tabela desconhecida; `409` código em uso que sumiria |
 | POST | `/v1/tabelas/atualizar` | `multipart`: `arquivo` = banco de referência (`.db`, gerado por `preparar-banco`). Limite de 512 MB. Troca só as tabelas com versão diferente, numa transação; limpa o cache. Resposta: lista `{tabela, versao_anterior, versao, registros}` (vazia = nada a fazer). `400` pacote danificado ou de versão mais nova do binário; `409` código em uso que sumiria |
-| GET | `/v1/ufs` | |
+| GET | `/v1/ufs` | Como as demais listas abaixo, paginada (§1) |
 | GET | `/v1/municipios` | `?uf=SP&busca=campinas` |
 | GET | `/v1/paises` | `?busca=` |
 | GET | `/v1/cfops` | `?busca=` |
 | GET | `/v1/ncms` | `?busca=&data=`: busca em `ncms` (código ou descrição completa, sem acento); só NCMs vigentes na data (padrão: hoje) |
 | GET | `/v1/ncms/{codigo}` | Código, descrição, descrição completa, vigência e ato. `404` se não existe |
-| GET | `/v1/ibpt/{ncm}` | `?uf=&ex=` |
-| GET | `/v1/cclass-trib` | `?cst=&documento=nfce&data=` |
+| GET | `/v1/ibpt/{ncm}` | `?uf=&ex=` (`uf` obrigatória). `404` sem linha |
+| GET | `/v1/cclass-trib` | `?cst=&documento=nfce&data=&busca=` (só as vigentes na data; padrão: hoje) |
 | GET | `/v1/aliquotas-ibscbs` | `?municipio=3509502&data=2026-12-09` → `{cbs, ibs_uf, ibs_mun}` vigentes |
 | GET | `/v1/webservices` | `?orgao=&modelo=&ambiente=` |
 | GET | `/v1/servicos-nacionais` | `?busca=` |
@@ -304,5 +304,6 @@ Nota ainda em contingência → `202 Accepted` com `{ "tarefas": [ { "tipo": "tr
 | `404` | Recurso inexistente |
 | `409` | Conflito: estado não permite a ação, `Idempotency-Key` reutilizada com outro corpo, faixa de inutilização com nota válida, certificado ativo |
 | `422` | **Rejeição/denegação da SEFAZ** (`type …/rejeicao-sefaz`: `cstat`, `motivo`, `nota_id`) ou **falha no XSD** (`type …/validacao-xsd`: lista de erros do schema, `nota_id`). Nos dois casos a nota existe e pode ser corrigida via `/reemitir` ou descartada via `/descartar` |
+| `413` | Corpo maior que o limite da rota |
 | `429` | Consulta de status antes do intervalo mínimo (proteção contra cStat 656) |
 | `503` | Sem certificado válido / emitente não configurado / tabelas obrigatórias ausentes (o banco inicial já traz todas) |
