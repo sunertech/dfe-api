@@ -1,0 +1,14 @@
+{
+	"folders": [
+		{
+			"path": "."
+		},
+		{
+			"path": "../DFe-Lib"
+		},
+		{
+			"path": "../terceiros"
+		}
+	],
+	"settings": {}
+}
