@@ -69,6 +69,39 @@ pub fn get(uri: &str) -> Request<Body> {
         .unwrap()
 }
 
+/// Parte de um corpo multipart: (campo, nome do arquivo, conteúdo).
+pub type Parte<'a> = (&'a str, Option<&'a str>, &'a [u8]);
+
+/// `POST` autenticado com corpo `multipart/form-data`.
+pub fn post_multipart(uri: &str, partes: &[Parte<'_>]) -> Request<Body> {
+    const LIMITE: &str = "limite-de-teste-7MA4YWxkTrZu0gW";
+    let mut corpo = Vec::new();
+    for (campo, arquivo, conteudo) in partes {
+        corpo.extend_from_slice(format!("--{LIMITE}\r\n").as_bytes());
+        match arquivo {
+            Some(a) => corpo.extend_from_slice(
+                format!(
+                    "Content-Disposition: form-data; name=\"{campo}\"; filename=\"{a}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+                )
+                .as_bytes(),
+            ),
+            None => corpo.extend_from_slice(
+                format!("Content-Disposition: form-data; name=\"{campo}\"\r\n\r\n").as_bytes(),
+            ),
+        }
+        corpo.extend_from_slice(conteudo);
+        corpo.extend_from_slice(b"\r\n");
+    }
+    corpo.extend_from_slice(format!("--{LIMITE}--\r\n").as_bytes());
+    pedido(Method::POST, uri, Some(TOKEN))
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={LIMITE}"),
+        )
+        .body(Body::from(corpo))
+        .unwrap()
+}
+
 /// Executa o pedido no roteador.
 pub async fn chamar(app: &Router, req: Request<Body>) -> Response<Body> {
     app.clone().oneshot(req).await.unwrap()

@@ -5,6 +5,7 @@
 //! quais rotas existem).
 
 pub mod sistema;
+pub mod tabelas;
 
 use std::time::Duration;
 
@@ -12,7 +13,7 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::middleware::from_fn_with_state;
-use axum::routing::get;
+use axum::routing::{get, post};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
@@ -29,6 +30,15 @@ pub fn router(estado: AppState) -> Router {
     let publicas = Router::new().route("/v1/saude", get(sistema::saude));
     let protegidas = Router::new()
         .route("/v1/sistema", get(sistema::sistema))
+        .route("/v1/tabelas", get(tabelas::listar))
+        .route(
+            "/v1/tabelas/atualizar",
+            post(tabelas::atualizar).layer(DefaultBodyLimit::max(tabelas::LIMITE_PACOTE)),
+        )
+        .route(
+            "/v1/tabelas/{tabela}/importar",
+            post(tabelas::importar).layer(DefaultBodyLimit::max(tabelas::LIMITE_IMPORTACAO)),
+        )
         .fallback(nao_encontrado)
         .layer(from_fn_with_state(estado.clone(), token::exigir_token));
 

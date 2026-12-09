@@ -26,7 +26,7 @@
 | Método | Rota | Descrição |
 |---|---|---|
 | GET | `/v1/saude` | **Público.** `{"status":"ok"}`. Só liveness, sem dados |
-| GET | `/v1/sistema` | Versão, ambiente por emitente, uptime, versão do banco e do banco inicial, estado dos workers, contingências abertas, validade do certificado ativo, cache do `Provedor` (`entradas`, `bytes`, `limite_bytes`, `acertos`, `faltas`) |
+| GET | `/v1/sistema` | Versão, `iniciado_em`, `uptime_s`, `host_loopback`, `banco: {versao_migracao, banco_inicial: {gerado_em, versao_api, migracao} \| null}` (F1). Depois: ambiente por emitente, estado dos workers, contingências abertas, validade do certificado ativo, cache do `Provedor` (`entradas`, `bytes`, `limite_bytes`, `acertos`, `faltas`) |
 | GET | `/v1/configuracoes` | Configurações de negócio (segredos omitidos) |
 | PATCH | `/v1/configuracoes` | Altera chaves (`timeout_nfce_ms`, `contingencia_automatica`, `prazo_contingencia_h`, `responsavel_tecnico`…) sem reiniciar |
 | GET | `/v1/alertas` | `?resolvidos=false&severidade=critico` |
@@ -94,9 +94,9 @@ CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&pagina=`, `POST /v1/{r
 
 | Método | Rota | Descrição |
 |---|---|---|
-| GET | `/v1/tabelas` | Versão, fonte, nº de registros e data de importação de cada tabela |
-| POST | `/v1/tabelas/{tabela}/importar` | `multipart` CSV/JSON; `tabela` ∈ `ibpt`, `cclass_trib`, `aliquotas_ibscbs`, `webservices`, `municipios`, `paises`, `cfops`, `ncms` (JSON oficial do Siscomex), `servicos_nacionais`. Transacional; limpa o cache do `Provedor` |
-| POST | `/v1/tabelas/atualizar` | `multipart`: banco de referência (`.db`, mesmo formato do banco inicial). Atualiza só as tabelas com versão diferente, numa transação; limpa o cache. Devolve as tabelas atualizadas e o número de registros |
+| GET | `/v1/tabelas` | Lista das 10 tabelas de referência: `tabela`, `versao` (`null` = nunca importada), `fonte`, `registros`, `importado_em` (UTC) |
+| POST | `/v1/tabelas/{tabela}/importar` | `multipart`: um ou mais `arquivo` e, opcionais, `versao`, `fonte` e `uf`. `tabela` ∈ `ufs`, `municipios`, `paises`, `cfops`, `ncms` (JSON oficial do Siscomex), `webservices`, `ibpt` (CSV oficial, um por UF; UF pelo nome `TabelaIBPTax{UF}…` ou pelo campo `uf`), `cclass_trib`, `aliquotas_ibscbs`, `servicos_nacionais`; formatos em `dados/ORIGEM.md`. Limite de 128 MB. Transacional (no IBPT, só as UFs enviadas); limpa o cache do `Provedor`. Resposta: `{tabela, versao, fonte, importados, registros}`. `400` com `erros[].campo` = `arquivo:linha`; `404` tabela desconhecida; `409` código em uso que sumiria |
+| POST | `/v1/tabelas/atualizar` | `multipart`: `arquivo` = banco de referência (`.db`, gerado por `preparar-banco`). Limite de 512 MB. Troca só as tabelas com versão diferente, numa transação; limpa o cache. Resposta: lista `{tabela, versao_anterior, versao, registros}` (vazia = nada a fazer). `400` pacote danificado ou de versão mais nova do binário; `409` código em uso que sumiria |
 | GET | `/v1/ufs` | |
 | GET | `/v1/municipios` | `?uf=SP&busca=campinas` |
 | GET | `/v1/paises` | `?busca=` |

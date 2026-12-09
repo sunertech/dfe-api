@@ -5,6 +5,9 @@ use axum::extract::State;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::db;
+use crate::db::inicial::CHAVE_BANCO_INICIAL;
+use crate::erro::ErroApi;
 use crate::estado::AppState;
 
 /// `GET /v1/saude`: só liveness, sem dados (decisão A5).
@@ -23,16 +26,40 @@ pub struct Sistema {
     pub uptime_s: u64,
     /// `true` quando escuta só na interface local.
     pub host_loopback: bool,
+    /// Banco.
+    pub banco: Banco,
+}
+
+/// Situação do banco em `GET /v1/sistema`.
+#[derive(Debug, Serialize)]
+pub struct Banco {
+    /// Última migração aplicada.
+    pub versao_migracao: Option<i64>,
+    /// Banco inicial de origem (`gerado_em`, `versao_api`, `migracao`); `null` se o banco não
+    /// veio de um.
+    pub banco_inicial: Option<Value>,
 }
 
 /// `GET /v1/sistema`.
-pub async fn sistema(State(estado): State<AppState>) -> Json<Sistema> {
-    Json(Sistema {
+pub async fn sistema(State(estado): State<AppState>) -> Result<Json<Sistema>, ErroApi> {
+    let interno = |e: &dyn std::fmt::Display| ErroApi::Interno(e.to_string());
+    let versao_migracao = db::versao(&estado.pool).await.map_err(|e| interno(&e))?;
+    let banco_inicial: Option<String> =
+        sqlx::query_scalar("SELECT valor FROM configuracoes WHERE chave = ?")
+            .bind(CHAVE_BANCO_INICIAL)
+            .fetch_optional(&estado.pool)
+            .await
+            .map_err(|e| interno(&e))?;
+    Ok(Json(Sistema {
         versao: env!("CARGO_PKG_VERSION"),
         iniciado_em: estado
             .iniciado_em
             .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         uptime_s: estado.uptime().as_secs(),
         host_loopback: estado.config.host_loopback(),
-    })
+        banco: Banco {
+            versao_migracao,
+            banco_inicial: banco_inicial.and_then(|v| serde_json::from_str(&v).ok()),
+        },
+    }))
 }

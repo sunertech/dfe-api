@@ -13,6 +13,7 @@
 | A14 | Arquivo morto anual | Banco único | XMLs e snapshots dos anos fechados num arquivo por ano |
 | A15 | Snapshot `notas.payload` | JSON em texto | JSON em gzip junto com os XMLs |
 | A16 | Cópia em nuvem (S3/R2) | Não existe | Fora do v1, desenhada |
+| A18 | Órgão pedido pela Lib para as URLs de QR Code e de consulta da NFC-e | Autorizador da UF (ex.: SVRS) | A Lib pede `Orgao::Uf(uf)` |
 
 ---
 
@@ -132,3 +133,17 @@ Se aprovada:
 2. Fora do v1, com o desenho pronto: o worker `replicador` envia os backups e os arquivos anuais (A14) para um bucket configurado, e a falha de envio vira alerta, nunca bloqueio.
 
 **Recomendação.** Opção 2. A operação continua sem depender da nuvem. Como nada fiscal é apagado localmente, o prazo de guarda (5 anos ou mais) só pesa na cópia externa.
+
+---
+
+## A18 — Órgão das URLs de QR Code e de consulta da NFC-e
+
+**Contexto.** Encontrado na F1, ao montar `dados/webservices.csv`. A DFe-Lib (`operacao/emissao.rs`, `preparar`) pede `Servico::UrlQrCode` e `Servico::UrlConsultaChave` ao **autorizador** da NFC-e da UF (`UfInfo::autorizador_nfce`). Essas URLs, porém, são **de cada UF**: AC, BA, PE, RJ e as outras 15 UFs atendidas pela SVRS têm endereços próprios de QR Code e de consulta (ex.: AC → `sefaznet.ac.gov.br/nfce/qrcode`). A `ConsultaEndpoint` não traz a UF, então o `Provedor` não tem como escolher a URL certa quando recebe `Orgao::Svrs`. O banco guarda as URLs por UF (órgão = sigla), que é o dado correto.
+
+**Opções.**
+
+1. A Lib pede `Orgao::Uf(uf)` para `UrlQrCode` e `UrlConsultaChave` (os serviços SOAP continuam no autorizador).
+2. Acrescentar a UF à `ConsultaEndpoint`.
+3. Guardar uma URL por autorizador (errado para as UFs da SVRS).
+
+**Recomendação.** Opção 1: mudança pequena e localizada na Lib (`preparar` e o teste do provedor falso). Precisa estar resolvida antes da F2 (`ProvedorSqlite`), senão a NFC-e das UFs da SVRS falha com `NaoEncontrado`.
