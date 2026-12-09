@@ -117,7 +117,7 @@ CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&arquivados=&pagina=`, 
 | Método | Rota | Descrição |
 |---|---|---|
 | GET | `/v1/vendas` | `?estado=&caixa_id=&de=&ate=` |
-| POST | `/v1/vendas` **[I]** | Cria venda (itens e pagamentos opcionais). Com `finalizar: true` faz tudo em uma chamada: finaliza, emite e devolve o cupom em linhas formatadas |
+| POST | `/v1/vendas` **[I]** | Cria venda (itens e pagamentos opcionais). Com `finalizar: true` faz tudo em uma chamada: finaliza, emite e devolve o cupom em linhas formatadas. `400` não deixa venda nem consome número. `referencia_externa` repetida devolve a nota já emitida |
 | GET | `/v1/vendas/{id}` | Inclui itens, pagamentos e notas vinculadas |
 | PATCH | `/v1/vendas/{id}` | Cliente/consumidor, observação, desconto/acréscimo (só `aberta`) |
 | POST | `/v1/vendas/{id}/itens` | Adiciona item (comanda incremental) |
@@ -125,7 +125,7 @@ CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&arquivados=&pagina=`, 
 | DELETE | `/v1/vendas/{id}/itens/{item_id}` | Cancela o item (marca `cancelado`) |
 | POST | `/v1/vendas/{id}/pagamentos` | Adiciona pagamento |
 | DELETE | `/v1/vendas/{id}/pagamentos/{pagamento_id}` | Estorna pagamento (só `aberta`) |
-| POST | `/v1/vendas/{id}/finalizar` **[I]** | `{emitir: "nfce"\|"nfe"\|"nenhum", cupom: "linhas"\|"dados"\|"nenhum", colunas?, colunas_condensado?, destinatario?}` → venda + nota (+ cupom na NFC-e) |
+| POST | `/v1/vendas/{id}/finalizar` **[I]** | `{emitir: "nfce"\|"nfe"\|"nenhum", cupom: "linhas"\|"dados"\|"nenhum", colunas?, colunas_condensado?, destinatario?}` → venda + nota (+ cupom na NFC-e). `409` se a venda já tem nota que vale (rejeitada: `/reemitir` ou `/descartar`). Venda fechada com `nenhum` pode ser documentada depois |
 | POST | `/v1/vendas/{id}/cancelar` **[I]** | `{motivo}`: cancela a venda; nota autorizada → evento 110111; nota em contingência → tarefas transmitir → cancelar |
 | GET | `/v1/vendas/{id}/comprovante` | Comprovante **não fiscal** (pré-conta/conferência): `?formato=linhas` (padrão, mesmo contrato de linhas do cupom) \| `pdf`; `colunas` do caixa ou da query |
 
@@ -144,12 +144,13 @@ CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&arquivados=&pagina=`, 
 | GET | `/v1/notas/{id}/cupom` | **NFC-e** ([contrato da Lib](../../DFe-Lib/docs/interfaces.md), §7), gerado do XML salvo. `?formato=linhas` (padrão, reimpressão; `&colunas=&colunas_condensado=` sobrescrevem as do caixa) \| `dados` \| `pdf` (80 mm, via do consumidor, para e-mail). `409` para outros modelos |
 | GET | `/v1/notas/{id}/danfe` | **NF-e:** DANFE A4 em PDF. **NFS-e:** DANFSe (PDF do ADN). `409` para NFC-e (use `/cupom`) |
 | GET | `/v1/notas/{id}/historico` | Transições de estado |
+| GET | `/v1/notas/{id}/payload` | *Snapshot* da nota (entidade `Nota` da Lib): é sobre ele que se aplicam as `correcoes` do `/reemitir` |
 | GET | `/v1/notas/{id}/eventos` | Eventos fiscais da nota |
 | POST | `/v1/notas/{id}/enviar-email` | *(fora do v1)* `{para}` com XML + PDF (cupom 80 mm na NFC-e, DANFE A4 na NF-e) |
 | POST | `/v1/notas/{id}/transmitir` | Força transmissão (`contingencia`, `assinada` travada) |
 | POST | `/v1/notas/{id}/consultar` | Consulta na SEFAZ e reconcilia a situação local |
-| POST | `/v1/notas/{id}/reemitir` **[I]** | Nota `rejeitada`: aplica correções (payload parcial) e reenvia com **o mesmo número** |
-| POST | `/v1/notas/{id}/descartar` | Nota `rejeitada`/`criada` nunca autorizada: abandona e agenda inutilização do número |
+| POST | `/v1/notas/{id}/reemitir` **[I]** | Nota `rejeitada`: `{correcoes?, remontar?}` e reenvia com **o mesmo número**. `correcoes` é um *merge patch* sobre o `/payload` (modelo, série, número, código e emissão não mudam); `remontar: true` refaz a nota a partir da venda, com o cadastro de hoje. Aceita as opções do cupom e responde como a emissão. Correção inválida → `400`, sem mudar a nota |
+| POST | `/v1/notas/{id}/descartar` | Nota `rejeitada`/`criada`/`assinada`, nunca autorizada: abandona, libera a venda para outra nota e agenda inutilização do número |
 | POST | `/v1/notas/{id}/cancelar` **[I]** | `{justificativa}` (15–255 caracteres): evento 110111 |
 | POST | `/v1/notas/{id}/cancelar-substituicao` **[I]** | NFC-e: `{chave_substituta, justificativa}`: evento 110112 (normalmente automático pelo reconciliador) |
 | POST | `/v1/notas/{id}/carta-correcao` **[I]** | NF-e: `{texto}`: evento 110110 (sequência automática) |
@@ -261,7 +262,7 @@ Content-Type: application/json
 
 ### 14.2 Emissão avulsa de NFC-e (sem cadastro de venda)
 
-`POST /v1/nfce` aceita itens com `produto_id`/`produto_codigo` **ou** com dados completos (`codigo`, `descricao`, `ncm`, `cfop`, `unidade`, `perfil_tributario_id` ou tributação explícita), para PDVs que mantêm o próprio catálogo. A resposta tem `nota` e `cupom`, como no exemplo anterior.
+`POST /v1/nfce` aceita itens com `produto_id`/`produto_codigo` **ou** com dados completos (`codigo`, `descricao`, `ncm`, `cfop`, `unidade`, `perfil_tributario_id` ou `tributacao`, a entidade `Tributacao` da DFe-Lib), para PDVs que mantêm o próprio catálogo. A resposta tem `nota` e `cupom`, como no exemplo anterior.
 
 ### 14.3 Cancelamento
 

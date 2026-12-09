@@ -114,7 +114,7 @@ pub async fn assinar_e_transmitir(
 }
 
 /// A soma dos pagamentos precisa cobrir o total da nota.
-fn conferir_pagamentos(nota: &NotaLib, total: Valor) -> Result<(), ErroApi> {
+pub fn conferir_pagamentos(nota: &NotaLib, total: Valor) -> Result<(), ErroApi> {
     if nota.modelo != ModeloLib::Nfce
         || nota
             .pagamentos

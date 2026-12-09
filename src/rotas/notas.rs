@@ -3,7 +3,7 @@
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::Value;
@@ -12,7 +12,7 @@ use super::extrair::{Consulta, Id, Lista, Paginacao};
 use crate::db::repositorio::notas::{self, Dono, FiltroNotas, Historico, Nota, TipoXml};
 use crate::db::repositorio::vendas;
 use crate::dominio::configuracoes::FormatoCupom;
-use crate::dominio::documentos;
+use crate::dominio::{documentos, reemissao};
 use crate::erro::ErroApi;
 use crate::estado::AppState;
 
@@ -25,6 +25,8 @@ pub fn rotas() -> Router<AppState> {
         .route("/v1/notas/{id}/xml", get(xml))
         .route("/v1/notas/{id}/cupom", get(cupom))
         .route("/v1/notas/{id}/historico", get(historico))
+        .route("/v1/notas/{id}/payload", get(payload))
+        .route("/v1/notas/{id}/descartar", post(descartar))
         .route("/v1/vendas/{id}/comprovante", get(comprovante))
 }
 
@@ -38,6 +40,18 @@ async fn listar(
 
 async fn detalhar(State(estado): State<AppState>, Id(id): Id) -> Result<Json<Nota>, ErroApi> {
     notas::nota(&estado.pool, id).await.map(Json)
+}
+
+/// *Snapshot* da nota: é sobre ele que se aplicam as `correcoes` da reemissão.
+async fn payload(
+    State(estado): State<AppState>,
+    Id(id): Id,
+) -> Result<Json<dfe::entidade::Nota>, ErroApi> {
+    notas::payload(&estado.pool, id).await.map(Json)
+}
+
+async fn descartar(State(estado): State<AppState>, Id(id): Id) -> Result<Json<Nota>, ErroApi> {
+    reemissao::descartar(&estado, id).await.map(Json)
 }
 
 async fn por_chave(

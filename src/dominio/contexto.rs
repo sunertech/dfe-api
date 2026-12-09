@@ -20,6 +20,7 @@ use super::configuracoes::{self, CorpoComunicacao};
 use crate::db::compressao;
 use crate::db::repositorio::cadastro::{Registro, buscar};
 use crate::db::repositorio::emitentes::{self, Emitente};
+use crate::db::repositorio::notas::Nota;
 use crate::erro::ErroApi;
 use crate::estado::{AppState, Estado};
 use crate::tempo::Instante;
@@ -82,6 +83,19 @@ pub async fn obter(estado: &AppState, emitente_id: i64) -> Result<Arc<Contexto>,
     let geracao = estado.contextos.geracao.load(Ordering::Acquire);
     let contexto = Arc::new(montar(estado, emitente_id).await?);
     estado.contextos.guardar(emitente_id, &contexto, geracao);
+    Ok(contexto)
+}
+
+/// Contexto para falar de uma nota com a SEFAZ. `409` se o emitente trocou de ambiente
+/// depois dela: a nota só existe no ambiente em que foi emitida.
+pub async fn da_nota(estado: &AppState, nota: &Nota) -> Result<Arc<Contexto>, ErroApi> {
+    let contexto = obter(estado, nota.emitente_id).await?;
+    if contexto.ambiente != nota.ambiente.into() {
+        return Err(ErroApi::Conflito(format!(
+            "a nota {} é de {}, e o emitente está em outro ambiente",
+            nota.id, nota.ambiente
+        )));
+    }
     Ok(contexto)
 }
 

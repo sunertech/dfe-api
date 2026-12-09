@@ -391,6 +391,31 @@ pub async fn inserir(conexao: &mut SqliteConnection, n: &NovaNota<'_>) -> Result
     Ok(id)
 }
 
+/// Regrava o *snapshot* de uma nota corrigida.
+pub async fn regravar(
+    conexao: &mut SqliteConnection,
+    id: i64,
+    nota: &NotaLib,
+) -> Result<(), ErroApi> {
+    let destinatario = nota.destinatario.as_ref().map(|d| &d.pessoa);
+    sqlx::query(
+        "UPDATE notas SET payload = ?, data_emissao = ?, destinatario_documento = ?,
+             destinatario_nome = ? WHERE id = ?",
+    )
+    .bind(serde_json::to_string(nota)?)
+    .bind(Instante(nota.data_emissao.valor().to_utc()))
+    .bind(
+        destinatario
+            .and_then(|p| p.documento.as_ref())
+            .map(|d| d.como_str()),
+    )
+    .bind(destinatario.and_then(|p| p.nome.as_deref()))
+    .bind(id)
+    .execute(conexao)
+    .await?;
+    Ok(())
+}
+
 /// Nova situação da nota.
 #[derive(Debug, Clone, Copy)]
 pub struct Mudanca<'a> {

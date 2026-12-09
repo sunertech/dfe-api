@@ -1,4 +1,4 @@
-//! Rotas que emitem nota: venda com finalização, finalizar e emissão avulsa
+//! Rotas que emitem nota: venda com finalização, finalizar, emissão avulsa e reemissão
 //! (`docs/endpoints.md` §8, §9 e §14). Todas aceitam `Idempotency-Key`.
 
 use axum::Router;
@@ -19,6 +19,7 @@ use crate::db::repositorio::vendas::{self, EstadoVenda, NovaVenda, VendaCompleta
 use crate::db::tipos::Modelo;
 use crate::dominio::avulsa::{self, PedidoNfce};
 use crate::dominio::configuracoes::FormatoCupom;
+use crate::dominio::reemissao::{self, Reemissao};
 use crate::dominio::{documentos, emissao, montagem, numeracao};
 use crate::erro::ErroApi;
 use crate::estado::{AppState, Trava};
@@ -29,6 +30,7 @@ pub fn rotas() -> Router<AppState> {
     Router::new()
         .route("/v1/vendas/{id}/finalizar", post(finalizar))
         .route("/v1/nfce", post(nfce))
+        .route("/v1/notas/{id}/reemitir", post(reemitir))
 }
 
 /// Documento a emitir ao fechar a venda.
@@ -342,6 +344,33 @@ async fn emitir_nfce(
             venda_id: Some(v.venda.id),
             caixa_id: Some(caixa.id),
             idempotencia,
+        },
+    )
+    .await
+}
+
+// ───────────────────────────── reemissão ─────────────────────────────
+
+async fn reemitir(
+    State(estado): State<AppState>,
+    Path(id): Path<i64>,
+    cabecalhos: HeaderMap,
+    Corpo(corpo): Corpo<Value>,
+) -> Response {
+    let mut pedido = corpo.clone();
+    let e = estado.clone();
+    idempotencia::executar(
+        &estado,
+        &cabecalhos,
+        format!("POST /v1/notas/{id}/reemitir"),
+        &corpo,
+        move |_| async move {
+            let opcoes = Opcoes::separar(&mut pedido)?;
+            let pedido: Reemissao = de_json(pedido)?;
+            let nota = notas::nota(&e.pool, id).await?;
+            conferir_opcoes(&e, &opcoes, nota.caixa_id).await?;
+            reemissao::reemitir(&e, id, pedido).await?;
+            responder(&e, id, &opcoes).await
         },
     )
     .await

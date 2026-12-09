@@ -101,6 +101,16 @@ impl ErroApi {
         Self::validacao(vec![ErroCampo::new(campo, mensagem)])
     }
 
+    /// Acrescenta um prefixo ao caminho dos campos.
+    pub fn com_prefixo(mut self, prefixo: &str) -> Self {
+        if let Self::Validacao { erros, .. } = &mut self {
+            for erro in erros {
+                erro.campo.insert_str(0, prefixo);
+            }
+        }
+        self
+    }
+
     /// Status HTTP.
     pub fn status(&self) -> StatusCode {
         match self {

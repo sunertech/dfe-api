@@ -7,5 +7,6 @@ pub mod documentos;
 pub mod emissao;
 pub mod montagem;
 pub mod numeracao;
+pub mod reemissao;
 pub mod simulacao;
 pub mod tributacao;

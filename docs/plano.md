@@ -131,6 +131,9 @@ DFe-API/
 │   │   ├── simulacao.rs            # simulação dos tributos de um perfil
 │   │   ├── numeracao.rs            # reserva transacional de série/número
 │   │   ├── montagem.rs             # venda/payload + cadastros + perfil tributário → entidade Nota da Lib
+│   │   ├── contexto.rs             # Contexto da Lib por emitente (em memória) + registro das comunicações
+│   │   ├── avulsa.rs               # emissão sem venda (catálogo do PDV)
+│   │   ├── reemissao.rs            # corrigir e reemitir, ou descartar, a nota rejeitada
 │   │   ├── emissao.rs              # verificar → reservar → preparar → assinar → VALIDAR (XSD) → PERSISTIR → transmitir
 │   │   ├── contingencia.rs         # política de entrada/saída
 │   │   ├── reconciliacao.rs        # notas incertas, duplicidade, substituição (110112)
@@ -156,23 +159,26 @@ DFe-API/
 │       ├── comercial.rs            # clientes, produtos, unidades, formas, perfis, serviços, caixas
 │       ├── tabelas.rs
 │       ├── vendas.rs
+│       ├── emissao.rs              # rotas que emitem: finalizar venda, NFC-e avulsa, reemitir
+│       ├── idempotencia.rs         # Idempotency-Key
 │       ├── notas.rs
 │       ├── inutilizacoes.rs
 │       ├── eventos.rs
 │       ├── tarefas.rs
 │       └── relatorios.rs
 ├── tests/
-│   ├── comum/mod.rs                # app com SQLite temporário + ClienteHttp falso (SEFAZ simulada)
+│   ├── comum/                      # app com SQLite temporário; sefaz.rs = ClienteHttp falso (SEFAZ simulada)
 │   ├── autenticacao.rs
 │   ├── banco_inicial.rs            # 1ª execução, migrações por cima, atualização por pacote
 │   ├── importacao.rs               # cada formato, erros por linha, transação, dados reais de dados/
 │   ├── provedor.rs                 # consultas contra o banco inicial + cache
 │   ├── consultas.rs                # rotas das tabelas de referência
 │   ├── emitentes.rs, cadastros.rs, configuracoes.rs
-│   ├── emissao.rs                  # inclui o cupom em linhas na resposta
+│   ├── vendas.rs
+│   ├── emissao.rs                  # inclui o cupom em linhas na resposta e a numeração concorrente
+│   ├── reemissao.rs
 │   ├── contingencia.rs
-│   ├── reconciliacao.rs
-│   └── numeracao.rs                # concorrência: N PDVs emitindo na mesma série
+│   └── reconciliacao.rs
 └── storage/                        # criado em runtime (fora do git); raiz configurável
     ├── db/banco.db                 # copiado do banco inicial na 1ª execução; + banco.db-wal / banco.db-shm
     ├── backups/
@@ -399,7 +405,7 @@ Desligamento gracioso: termina a tarefa em andamento e grava o estado antes de s
 | F1 | ✅ | Banco: migrações, `Escala4`, compressão gzip, `preparar-banco` (com NCM), cópia na 1ª execução, importação por tabela, atualização por pacote | — | `preparar-banco` gera o banco inicial a partir de `dados/`; instalação nova sobe copiando-o, sem importar nada; `/v1/tabelas` lista versões |
 | F2 | ✅ | `ProvedorSqlite` com cache | E2 (traits) | Testes do Provedor contra o banco inicial (UF, município, endpoint, cClassTrib, alíquotas, NCM) e do cache (§10) |
 | F3 | ✅ | Emissor e cadastros: emitentes, certificados (cifrados), séries, caixas, clientes, produtos, perfis tributários, formas | — | CRUDs completos; upload de `.pfx` valida titular/validade |
-| F4 |  | Vendas + emissão NFC-e normal + cupom (linhas, dados, PDF) | E5, E6 (cupom) | Venda finalizada e autorizada em homologação com o cupom em linhas na resposta; numeração concorrente sem buracos nem duplicatas |
+| F4 | ✅ | Vendas + emissão NFC-e normal + cupom (linhas, dados, PDF) | E5, E6 (cupom) | Venda finalizada e autorizada em homologação com o cupom em linhas na resposta; numeração concorrente sem buracos nem duplicatas |
 | F5 |  | Contingência, sincronizador, reconciliador, monitor | E6 | Testes com SEFAZ simulada: não chegou / timeout / duplicidade / 217 / 110112 |
 | F6 |  | Notificações SSE e alertas | — | PDV de teste recebe `nota.autorizada` de nota que estava em contingência |
 | F7 |  | Eventos (cancelamento), inutilização, exportação, relatórios | E5 | Cancelamento, inutilização e ZIP do contador |
