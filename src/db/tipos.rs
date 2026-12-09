@@ -37,6 +37,7 @@ macro_rules! enum_texto {
         }
     };
 }
+pub(crate) use enum_texto;
 
 enum_texto! {
     /// Ambiente da SEFAZ.

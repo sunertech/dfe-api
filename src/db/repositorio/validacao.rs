@@ -102,6 +102,11 @@ impl Erros {
         Ok(achado.is_some())
     }
 
+    /// Quantos problemas até aqui.
+    pub fn quantos(&self) -> usize {
+        self.0.len()
+    }
+
     /// Nenhum problema até aqui?
     pub fn vazio(&self) -> bool {
         self.0.is_empty()

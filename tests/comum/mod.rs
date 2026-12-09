@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 pub mod api;
+pub mod loja;
 pub mod referencia;
 
 use std::collections::HashMap;

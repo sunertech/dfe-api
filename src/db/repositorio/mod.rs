@@ -7,3 +7,4 @@ pub mod emitentes;
 pub mod perfis;
 pub mod produtos;
 pub mod validacao;
+pub mod vendas;

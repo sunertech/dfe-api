@@ -11,6 +11,7 @@ pub mod extrair;
 pub mod referencia;
 pub mod sistema;
 pub mod tabelas;
+pub mod vendas;
 
 use std::time::Duration;
 
@@ -51,6 +52,7 @@ pub fn router(estado: AppState) -> Router {
         .merge(referencia::rotas())
         .merge(emitentes::rotas())
         .merge(comercial::rotas())
+        .merge(vendas::rotas())
         .fallback(nao_encontrado)
         .layer(from_fn_with_state(estado.clone(), token::exigir_token));
 
