@@ -93,13 +93,15 @@ CREATE TABLE ncms (                                         -- Siscomex (JSON of
 
 CREATE TABLE webservices (
     id             INTEGER PRIMARY KEY,
-    orgao          TEXT NOT NULL,                          -- UF ('SP'), 'SVRS', 'SVAN', 'SVC-AN', 'SVC-RS', 'AN', 'SEFIN', 'ADN'
+    orgao          TEXT NOT NULL                           -- UF ('SP'), 'SVRS', 'SVAN', 'SVC-AN', 'SVC-RS', 'AN', 'SEFIN', 'ADN'
+                     CHECK (length(orgao) = 2 OR orgao IN ('SVRS', 'SVAN', 'SVC-AN', 'SVC-RS', 'SEFIN', 'ADN')),
     modelo         TEXT NOT NULL CHECK (modelo IN ('nfe', 'nfce', 'nfse')),
     ambiente       TEXT NOT NULL CHECK (ambiente IN ('producao', 'homologacao')),
-    servico        TEXT NOT NULL,                          -- enum Servico da Lib em snake_case: autorizacao, ret_autorizacao,
-                                                           -- consulta_protocolo, status_servico, recepcao_evento, inutilizacao,
-                                                           -- consulta_cadastro, distribuicao_dfe, url_qrcode, url_consulta_chave,
-                                                           -- nfse_emissao, nfse_consulta, nfse_eventos, nfse_danfse, nfse_parametros
+    servico        TEXT NOT NULL CHECK (servico IN (       -- enum Servico da Lib, como o serde serializa (snake_case)
+                     'autorizacao', 'retorno_autorizacao', 'consulta_protocolo', 'status_servico',
+                     'recepcao_evento', 'inutilizacao', 'recepcao_epec', 'status_servico_epec',
+                     'consulta_cadastro', 'distribuicao_dfe', 'url_qr_code', 'url_consulta_chave',
+                     'nfse_emissao', 'nfse_consulta', 'nfse_eventos', 'nfse_danfse', 'nfse_parametros_municipais')),
     versao         TEXT NOT NULL,
     url            TEXT NOT NULL,
     operacao_soap  TEXT,                                   -- ex.: NFeAutorizacao4 (NULL para REST e URLs de consulta)
