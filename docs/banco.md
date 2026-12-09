@@ -693,8 +693,8 @@ CREATE INDEX alertas_abertos ON alertas (resolvido_em, severidade);
 | `Localidades::buscar_municipio` | `municipios` | `BuscaMunicipio{uf, nome_busca}` | busca por `nome_busca` normalizado |
 | `Localidades::pais` | `paises` | `Pais` | |
 | `Webservices::endpoint` | `webservices` (+ `ufs` para resolver o órgão) | `Endpoint{orgao, modelo, ambiente, servico}` | `ConsultaEndpoint` → `UNIQUE` da tabela |
-| `TabelasTributarias::tributos_aproximados` | `ibpt` | `Ibpt{uf, codigo, ex}` | vigência filtrada em memória |
-| `TabelasTributarias::classificacao` | `cclass_trib` | `ClassTrib{cst, codigo}` | vigência pela `data_emissao`, filtrada em memória; `indicadores` → `exige` (mesmos nomes); `documentos` → `modelos` só com `nfe`/`nfce`, lista exata (`[]` = nenhum, A19) |
+| `TabelasTributarias::tributos_aproximados` | `ibpt` | `Ibpt{uf, codigo, ex}` | vigência filtrada em memória; exceção da TIPI sem linha própria usa a do NCM |
+| `TabelasTributarias::classificacao` | `cclass_trib` | `ClassTrib{codigo}` | vigência pela `data_emissao`, filtrada em memória; devolve o CST da tabela (a Lib aponta a divergência); `indicadores` → `exige` (mesmos nomes); `documentos` → `modelos` só com `nfe`/`nfce`, lista exata (`[]` = nenhum, A19) |
 | `TabelasTributarias::aliquotas_ibs_cbs` | `aliquotas_ibscbs` | `Aliquotas{municipio}` | prioridade: município > UF > `NULL` (todos), por vigência |
 | *(A12)* validação do NCM | `ncms` | `Ncm{codigo}` | vigência filtrada em memória |
 

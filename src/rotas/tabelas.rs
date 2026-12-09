@@ -99,6 +99,7 @@ pub async fn importar(
             ErroImportacao::EmUso(m) => ErroApi::Conflito(m),
             ErroImportacao::Banco(e) => ErroApi::Interno(e.to_string()),
         })?;
+    estado.referencia_mudou();
     tracing::info!(
         tabela = resumo.tabela,
         versao = %resumo.versao,
@@ -143,6 +144,9 @@ pub async fn atualizar(
             ErroInicial::EmUso(m) => ErroApi::Conflito(m),
             outro => ErroApi::Interno(outro.to_string()),
         })?;
+    if !atualizadas.is_empty() {
+        estado.referencia_mudou();
+    }
     for a in &atualizadas {
         tracing::info!(
             tabela = a.tabela,

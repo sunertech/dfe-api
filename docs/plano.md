@@ -341,7 +341,7 @@ A importação de **uma** tabela a partir do arquivo oficial (CSV/JSON) continua
 A Lib consulta o `Provedor` a cada nota e item, quase sempre com as mesmas chaves (os mesmos NCMs do cardápio, o mesmo município, os mesmos endpoints). O `ProvedorSqlite` responde de um cache em memória antes de ir ao SQLite.
 
 - **Crate:** `moka` (`future::Cache`, descarte TinyLFU). Um cache único, com limite em **bytes** (peso calculado por entrada), definido por `DFE_CACHE_MB` (padrão 16).
-- **Chaves sem data:** `Uf`, `Municipio{codigo}`, `BuscaMunicipio{uf, nome_busca}`, `Pais`, `Endpoint{orgao, modelo, ambiente, servico}`, `Ibpt{uf, codigo, ex}`, `ClassTrib{cst, codigo}`, `Aliquotas{municipio}`, `Ncm{codigo}`.
+- **Chaves sem data:** `Uf`, `Municipio{codigo}`, `BuscaMunicipio{uf, nome_busca}`, `Pais`, `Endpoint{orgao, modelo, ambiente, servico}`, `Ibpt{uf, codigo, ex}`, `ClassTrib{codigo}`, `Aliquotas{municipio}`, `Ncm{codigo}`.
   - O valor guarda **todas as vigências** da chave, e o filtro pela data da nota é feito em memória.
   - Assim, a mesma entrada atende a venda de hoje e a retransmissão de uma contingência de ontem, sem expirar por data.
 - **Ausência também vai para o cache** (ex.: NCM sem IBPT). Erros (`Indisponivel`, banco ocupado) não vão.

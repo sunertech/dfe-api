@@ -114,7 +114,9 @@ fn servir() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         let pool = inicial::garantir(&config.banco, &config.banco_inicial).await?;
-        let app = rotas::router(Estado::new(config, pool.clone()));
+        let estado = Estado::new(config, pool.clone());
+        estado.preaquecer();
+        let app = rotas::router(estado);
         let ouvinte = tokio::net::TcpListener::bind(endereco).await?;
         tracing::info!(%endereco, versao = env!("CARGO_PKG_VERSION"), "dfe-api no ar");
         axum::serve(ouvinte, app)

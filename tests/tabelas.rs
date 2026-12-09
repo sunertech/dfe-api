@@ -286,3 +286,29 @@ async fn atualizar_por_pacote() {
     assert_eq!(json(r).await["erros"][0]["campo"], "arquivo");
     assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0);
 }
+
+#[tokio::test]
+async fn importar_limpa_o_cache_do_provedor() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = banco_vazio(dir.path()).await;
+    let estado = Estado::new(config(dir.path(), &[]), pool);
+    let app = rotas::router(estado.clone());
+    use dfe::comum::Uf;
+    use dfe::provedor::Localidades;
+    assert!(estado.provedor.uf(Uf::SP).await.is_err(), "tabela vazia");
+    let r = chamar(&app, get("/v1/sistema")).await;
+    let cache = &json(r).await["cache"];
+    assert_eq!(cache["entradas"], 1, "a ausência também fica no cache");
+    assert_eq!(cache["limite_bytes"], 16 * 1024 * 1024);
+    let ufs = recurso("ufs.csv");
+    let r = chamar(
+        &app,
+        post_multipart(
+            "/v1/tabelas/ufs/importar",
+            &[("arquivo", Some("ufs.csv"), &ufs)],
+        ),
+    )
+    .await;
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(estado.provedor.uf(Uf::SP).await.unwrap().codigo, 35);
+}

@@ -6,6 +6,7 @@ pub mod db;
 pub mod erro;
 pub mod estado;
 pub mod logs;
+pub mod provedor;
 pub mod rotas;
 pub mod seguranca;
 pub mod texto;

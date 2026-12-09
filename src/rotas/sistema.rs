@@ -9,6 +9,7 @@ use crate::db;
 use crate::db::inicial::CHAVE_BANCO_INICIAL;
 use crate::erro::ErroApi;
 use crate::estado::AppState;
+use crate::provedor::Estatisticas;
 
 /// `GET /v1/saude`: só liveness, sem dados (decisão A5).
 pub async fn saude() -> Json<Value> {
@@ -28,6 +29,8 @@ pub struct Sistema {
     pub host_loopback: bool,
     /// Banco.
     pub banco: Banco,
+    /// Cache do Provedor.
+    pub cache: Estatisticas,
 }
 
 /// Situação do banco em `GET /v1/sistema`.
@@ -61,5 +64,6 @@ pub async fn sistema(State(estado): State<AppState>) -> Result<Json<Sistema>, Er
             versao_migracao,
             banco_inicial: banco_inicial.and_then(|v| serde_json::from_str(&v).ok()),
         },
+        cache: estado.provedor.estatisticas().await,
     }))
 }
