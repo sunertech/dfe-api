@@ -28,7 +28,7 @@
 | GET | `/v1/saude` | **Público.** `{"status":"ok"}`. Só liveness, sem dados |
 | GET | `/v1/sistema` | Versão, `iniciado_em`, `uptime_s`, `host_loopback`, `banco: {versao_migracao, banco_inicial: {gerado_em, versao_api, migracao} \| null}` (F1) e `cache` do `Provedor`: `{entradas, bytes, limite_bytes, acertos, faltas}` (F2). Depois: ambiente por emitente, estado dos workers, contingências abertas, validade do certificado ativo |
 | GET | `/v1/configuracoes` | Configurações de negócio (segredos omitidos) |
-| PATCH | `/v1/configuracoes` | Altera chaves (`timeout_nfce_ms`, `contingencia_automatica`, `prazo_contingencia_h`, `responsavel_tecnico`…) sem reiniciar |
+| PATCH | `/v1/configuracoes` | Altera chaves (`timeout_nfce_ms`, `contingencia_automatica`, `prazo_contingencia_h`, `responsavel_tecnico`…) sem reiniciar; `null` volta ao padrão. `responsavel_tecnico_csrt` é somente escrita (o GET mostra `responsavel_tecnico_csrt_configurado`). Lista e padrões em [`banco.md`](banco.md) §8 |
 | GET | `/v1/alertas` | `?resolvidos=false&severidade=critico` |
 | POST | `/v1/alertas/{id}/resolver` | Marca como resolvido |
 | POST | `/v1/backups` | Gera backup agora (`VACUUM INTO`) |
@@ -55,7 +55,7 @@
 | POST | `/v1/emitentes` | Cria (documento, IE, regime, endereço com `municipio_codigo`, ambiente) |
 | GET | `/v1/emitentes/{id}` | Detalhe (sem segredos; `csc_configurado: true/false`) |
 | PATCH | `/v1/emitentes/{id}` | Altera (trocar ambiente invalida o `Contexto` em memória) |
-| PUT | `/v1/emitentes/{id}/csc` | `{ambiente, id, csc}` (somente escrita) |
+| PUT | `/v1/emitentes/{id}/csc` | `{ambiente, id, csc}` (somente escrita) → `204` |
 | GET | `/v1/emitentes/{id}/certificados` | Histórico: titular, validade, ativo |
 | POST | `/v1/emitentes/{id}/certificados` | `multipart`: `arquivo` (.pfx) + `senha`. Valida senha, titular = emitente e validade; ativa (`?ativar=true`, padrão) |
 | POST | `/v1/certificados/{id}/ativar` | Troca o certificado ativo |
@@ -78,16 +78,19 @@ Não há rotas de impressora: a API não imprime e não gera ESC/POS. Cada PDV t
 
 ## 6. Cadastros
 
-CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&pagina=`, `POST /v1/{recurso}`, `GET|PATCH|DELETE /v1/{recurso}/{id}`.
-`DELETE` **arquiva** quando há referência (venda/nota); senão remove.
+CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&arquivados=&pagina=`, `POST /v1/{recurso}`, `GET|PATCH|DELETE /v1/{recurso}/{id}`.
+
+- `busca` ignora acento e caixa; todas as palavras precisam aparecer.
+- `PATCH` é um *merge patch* (RFC 7396): só o que veio muda, `null` limpa o campo, e o resultado passa pela mesma validação da criação. Campo desconhecido → `400`.
+- `DELETE` remove; com referência (venda/nota), **arquiva** (clientes, produtos, perfis, serviços) ou **desativa** (caixas, formas de pagamento), e a unidade em uso dá `409`. Resposta: `{"situacao": "removido" | "arquivado" | "desativado"}`. Alterar um arquivado o traz de volta.
 
 | Recurso | Rotas extras |
 |---|---|
 | `/v1/clientes` | `GET /v1/clientes/documento/{documento}`; endereços: `GET|POST /v1/clientes/{id}/enderecos`, `PATCH|DELETE /v1/clientes/{id}/enderecos/{endereco_id}` |
-| `/v1/produtos` | `GET /v1/produtos/codigo/{codigo}` (código interno **ou** GTIN, para leitor de código de barras); `POST /v1/produtos/importar` (CSV, opcional). `ncm` precisa existir e estar vigente em `ncms` (`400` com o campo) |
+| `/v1/produtos` | `GET /v1/produtos/codigo/{codigo}` (código interno **ou** GTIN, para leitor de código de barras); `POST /v1/produtos/importar` (CSV, opcional, ainda não feito). `ncm` precisa existir e estar vigente em `ncms` (`400` com o campo) |
 | `/v1/unidades` | — |
 | `/v1/formas-pagamento` | — |
-| `/v1/perfis-tributarios` | `POST /v1/perfis-tributarios/{id}/simular`: `{valor, quantidade, uf_destino?, data?}` → tributos calculados pela Lib (ICMS, PIS/COFINS, **IBS/CBS**, aproximados), para conferência do contador |
+| `/v1/perfis-tributarios` | `POST /v1/perfis-tributarios/{id}/simular`: `{valor, quantidade?, uf_destino?, data?, emitente_id?, ncm?, origem?}` → `{cfop, icms_codigo, item, totais}` calculados pela Lib (ICMS, PIS/COFINS, **IBS/CBS**, aproximados), para conferência do contador. Códigos e alíquotas do perfil são conferidos no cadastro |
 | `/v1/servicos` | (NFS-e) |
 
 ## 7. Tabelas de referência

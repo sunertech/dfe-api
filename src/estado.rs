@@ -1,12 +1,14 @@
 //! Estado compartilhado pelas rotas e pelos workers.
 
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use sqlx::SqlitePool;
 
 use crate::config::Config;
+use crate::dominio::configuracoes::{self, Configuracoes};
+use crate::erro::ErroApi;
 use crate::provedor::ProvedorSqlite;
 use crate::seguranca::cripto::Cofre;
 
@@ -26,6 +28,7 @@ pub struct Estado {
     pub provedor: Arc<ProvedorSqlite>,
     /// Cifra dos segredos em repouso.
     pub cofre: Cofre,
+    configuracoes: RwLock<Arc<Configuracoes>>,
     relogio: Relogio,
     /// Momento em que o servidor subiu.
     pub iniciado_em: DateTime<Utc>,
@@ -76,6 +79,7 @@ impl Estado {
             pool,
             provedor,
             cofre,
+            configuracoes: RwLock::default(),
             relogio: dependencias.relogio,
             iniciado_em: Utc::now(),
             inicio: Instant::now(),
@@ -85,6 +89,42 @@ impl Estado {
     /// Agora, pelo relógio da aplicação.
     pub fn agora(&self) -> DateTime<Utc> {
         (self.relogio)()
+    }
+
+    /// Configurações de negócio em vigor.
+    pub fn configuracoes(&self) -> Arc<Configuracoes> {
+        self.configuracoes
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Lê as configurações do banco (na subida).
+    pub async fn carregar_configuracoes(&self) -> Result<(), sqlx::Error> {
+        let lidas = configuracoes::carregar(&self.pool).await?;
+        self.aplicar_configuracoes(lidas);
+        Ok(())
+    }
+
+    /// Altera as configurações (*merge patch*) e passa a usá-las.
+    pub async fn alterar_configuracoes(
+        &self,
+        alteracoes: serde_json::Value,
+    ) -> Result<Arc<Configuracoes>, ErroApi> {
+        let atuais = self.configuracoes();
+        let novas = configuracoes::alterar(&self.pool, &atuais, alteracoes, &self.cofre).await?;
+        self.aplicar_configuracoes(novas);
+        Ok(self.configuracoes())
+    }
+
+    fn aplicar_configuracoes(&self, novas: Configuracoes) {
+        if let Some(fuso) = crate::tempo::fuso_do_texto(&novas.fuso_horario) {
+            crate::tempo::definir_fuso(fuso);
+        }
+        *self
+            .configuracoes
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Arc::new(novas);
     }
 
     /// Os dados do emitente mudaram (cadastro, certificado, CSC): o que foi montado com eles

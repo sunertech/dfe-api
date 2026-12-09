@@ -111,18 +111,24 @@ DFe-API/
 │   │   └── cripto.rs               # AES-256-GCM para certificado, senha, CSC, CSRT
 │   ├── db/
 │   │   ├── mod.rs                  # pool, PRAGMAs, migrações
+│   │   ├── tipos.rs                # enumerações guardadas como texto
 │   │   ├── inicial.rs              # gera o banco inicial, copia na 1ª execução, atualiza por pacote
 │   │   ├── compressao.rs           # gzip com limite de tamanho na leitura
 │   │   ├── referencia/             # importação das tabelas de referência (formatos, transação, tabelas_versoes)
 │   │   ├── escala.rs               # Escala4 (INTEGER) ⇄ Decimal
-│   │   └── repositorio/            # um arquivo por agregado: emitentes, series, produtos, vendas, notas, eventos…
+│   │   └── repositorio/            # um arquivo por agregado: emitentes, clientes, produtos, perfis, caixas, vendas, notas…
+│   │                               #   cadastro.rs = CRUD genérico; validacao.rs = junta os erros de campo
 │   ├── provedor/                   # implementação dos traits da Lib
 │   │   ├── mod.rs                  # ProvedorSqlite
 │   │   ├── cache.rs                # cache em memória com limite em bytes (§7.11)
 │   │   ├── localidades.rs
 │   │   ├── webservices.rs
 │   │   └── tributarias.rs
+│   ├── tempo.rs                    # UTC no banco, fuso configurado nas respostas
 │   ├── dominio/                    # regras da API (orquestração)
+│   │   ├── configuracoes.rs        # parâmetros de negócio (tabela `configuracoes`)
+│   │   ├── tributacao.rs           # perfil tributário → tributação da Lib
+│   │   ├── simulacao.rs            # simulação dos tributos de um perfil
 │   │   ├── numeracao.rs            # reserva transacional de série/número
 │   │   ├── montagem.rs             # venda/payload + cadastros + perfil tributário → entidade Nota da Lib
 │   │   ├── emissao.rs              # verificar → reservar → preparar → assinar → VALIDAR (XSD) → PERSISTIR → transmitir
@@ -145,9 +151,9 @@ DFe-API/
 │       ├── referencia.rs           # consultas às tabelas de referência (/v1/ncms, /v1/municipios…)
 │       ├── sistema.rs              # inclui SSE /v1/notificacoes
 │       ├── sefaz.rs
-│       ├── emitentes.rs
-│       ├── caixas.rs
-│       ├── cadastros/              # clientes.rs, produtos.rs, unidades.rs, formas_pagamento.rs, perfis_tributarios.rs, servicos.rs
+│       ├── emitentes.rs            # emitentes, CSC, certificados, séries, autXML
+│       ├── cadastros.rs            # rotas CRUD genéricas
+│       ├── comercial.rs            # clientes, produtos, unidades, formas, perfis, serviços, caixas
 │       ├── tabelas.rs
 │       ├── vendas.rs
 │       ├── notas.rs
@@ -162,6 +168,7 @@ DFe-API/
 │   ├── importacao.rs               # cada formato, erros por linha, transação, dados reais de dados/
 │   ├── provedor.rs                 # consultas contra o banco inicial + cache
 │   ├── consultas.rs                # rotas das tabelas de referência
+│   ├── emitentes.rs, cadastros.rs, configuracoes.rs
 │   ├── emissao.rs                  # inclui o cupom em linhas na resposta
 │   ├── contingencia.rs
 │   ├── reconciliacao.rs
@@ -391,7 +398,7 @@ Desligamento gracioso: termina a tarefa em andamento e grava o estado antes de s
 | F0 | ✅ | Fundação: config, segurança (token/Host/CORS), erros, logs, `/v1/saude`, `/v1/sistema` | — | Sobe só com `.env` válido; 401 sem token; testes de autenticação |
 | F1 | ✅ | Banco: migrações, `Escala4`, compressão gzip, `preparar-banco` (com NCM), cópia na 1ª execução, importação por tabela, atualização por pacote | — | `preparar-banco` gera o banco inicial a partir de `dados/`; instalação nova sobe copiando-o, sem importar nada; `/v1/tabelas` lista versões |
 | F2 | ✅ | `ProvedorSqlite` com cache | E2 (traits) | Testes do Provedor contra o banco inicial (UF, município, endpoint, cClassTrib, alíquotas, NCM) e do cache (§10) |
-| F3 |  | Emissor e cadastros: emitentes, certificados (cifrados), séries, caixas, clientes, produtos, perfis tributários, formas | — | CRUDs completos; upload de `.pfx` valida titular/validade |
+| F3 | ✅ | Emissor e cadastros: emitentes, certificados (cifrados), séries, caixas, clientes, produtos, perfis tributários, formas | — | CRUDs completos; upload de `.pfx` valida titular/validade |
 | F4 |  | Vendas + emissão NFC-e normal + cupom (linhas, dados, PDF) | E5, E6 (cupom) | Venda finalizada e autorizada em homologação com o cupom em linhas na resposta; numeração concorrente sem buracos nem duplicatas |
 | F5 |  | Contingência, sincronizador, reconciliador, monitor | E6 | Testes com SEFAZ simulada: não chegou / timeout / duplicidade / 217 / 110112 |
 | F6 |  | Notificações SSE e alertas | — | PDV de teste recebe `nota.autorizada` de nota que estava em contingência |

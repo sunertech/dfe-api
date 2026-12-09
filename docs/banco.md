@@ -301,7 +301,7 @@ CREATE TABLE perfis_tributarios (                          -- regras reaproveit�
     cfop_interestadual   INTEGER REFERENCES cfops (codigo),
     -- ICMS: CST (regime normal) ou CSOSN (Simples); a Lib converte para a situação genérica
     icms_codigo          TEXT NOT NULL,
-    icms_aliquota        INTEGER,
+    icms_aliquota        INTEGER,                           -- no CSOSN 101, 201 e 900: alíquota do crédito (pCredSN)
     icms_reducao_base    INTEGER,
     icms_fcp_aliquota    INTEGER,
     icms_st_mva          INTEGER,
@@ -325,7 +325,7 @@ CREATE TABLE perfis_tributarios (                          -- regras reaproveit�
     is_cclass_trib       TEXT,
     is_aliquota          INTEGER,
     is_aliquota_especifica TEXT CHECK (is_aliquota_especifica IS NULL OR json_valid(is_aliquota_especifica)), -- {valor, unidade}
-    extras               TEXT CHECK (extras IS NULL OR json_valid(extras)),
+    extras               TEXT CHECK (extras IS NULL OR json_valid(extras)), -- {icms_diferimento, icms_st_reducao_base, ibscbs_simples {aliquota_ibs, aliquota_cbs}}
     criado_em            TEXT NOT NULL,
     atualizado_em        TEXT NOT NULL,
     arquivado_em         TEXT,
@@ -598,11 +598,19 @@ CREATE TABLE configuracoes (
     segredo              INTEGER NOT NULL DEFAULT 0 CHECK (segredo IN (0, 1)),   -- valor cifrado; nunca devolvido
     atualizado_em        TEXT NOT NULL
 );
--- Chaves iniciais: fuso_horario, contingencia_automatica, timeout_nfce_ms, timeout_nfe_ms,
--- intervalo_sincronizacao_s, intervalo_monitor_s, prazo_contingencia_h,
--- cupom {detalhar_itens, mensagem_contribuinte}, cupom_formato_resposta ('linhas' | 'dados' | 'nenhum'; padrão 'linhas'),
--- responsavel_tecnico {cnpj, contato, email, telefone, csrt_id}, responsavel_tecnico_csrt (segredo),
--- backup {horario, manter}, retencao_comunicacoes_dias, limite_identificacao_nfce
+-- Só o que difere do padrão é gravado. Chaves e padrões (src/dominio/configuracoes.rs):
+--   fuso_horario 'America/Sao_Paulo'            timeout_nfce_ms 5000, timeout_nfe_ms 60000, timeout_consulta_ms 30000
+--   contingencia_automatica true                prazo_contingencia_h 24, sucessos_para_sair_da_contingencia 2
+--   intervalo_sincronizacao_s 30                intervalo_reconciliacao_s 60
+--   intervalo_monitor_s 300                     intervalo_monitor_contingencia_s 60
+--   prazo_cancelamento_nfce_min 30              prazo_cancelamento_nfe_h 24
+--   inutilizacao_automatica true                limite_identificacao_nfce '10000'
+--   cupom {detalhar_itens, via_estabelecimento_em_contingencia, mensagem_contribuinte}
+--   cupom_formato_resposta 'linhas' ('linhas' | 'dados' | 'nenhum')
+--   responsavel_tecnico {cnpj, contato, email, telefone, csrt_id}, responsavel_tecnico_csrt (segredo)
+--   backup {horario '03:00', manter 7}          retencao_comunicacoes_dias 30
+--   comunicacoes_corpo 'erros' ('erros' | 'todas' | 'nenhuma')   alerta_certificado_dias 30
+-- 'banco_inicial' também fica aqui: {gerado_em, versao_api, migracao}
 
 CREATE TABLE idempotencias (
     chave                TEXT PRIMARY KEY,                  -- header Idempotency-Key

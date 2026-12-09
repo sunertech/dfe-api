@@ -13,6 +13,7 @@
 | A14 | Arquivo morto anual | Banco único | XMLs e snapshots dos anos fechados num arquivo por ano |
 | A15 | Snapshot `notas.payload` | JSON em texto | JSON em gzip junto com os XMLs |
 | A16 | Cópia em nuvem (S3/R2) | Não existe | Fora do v1, desenhada |
+| A21 | Base do PIS/COFINS com o ICMS | Valor do item, com o ICMS dentro | Excluir o ICMS (Tema 69 do STF), na Lib |
 
 ---
 
@@ -132,3 +133,16 @@ Se aprovada:
 2. Fora do v1, com o desenho pronto: o worker `replicador` envia os backups e os arquivos anuais (A14) para um bucket configurado, e a falha de envio vira alerta, nunca bloqueio.
 
 **Recomendação.** Opção 2. A operação continua sem depender da nuvem. Como nada fiscal é apagado localmente, o prazo de guarda (5 anos ou mais) só pesa na cópia externa.
+
+---
+
+## A21 — Base do PIS/COFINS com o ICMS
+
+**Contexto.** Apareceu na F3, ao simular um perfil do regime normal: numa venda de R$ 100,00 com ICMS de 18%, a Lib calcula o PIS sobre R$ 100,00. O STF decidiu (Tema 69, RE 574.706) que o ICMS destacado não compõe a base do PIS e da COFINS, o que daria R$ 82,00. Só afeta o regime normal (CST 01/02 com alíquota) e só até 31/12/2026, quando o PIS e a COFINS dão lugar à CBS.
+
+**Opções.**
+
+1. Deixar como está: quem precisar informa a base na emissão avulsa.
+2. Excluir o ICMS próprio da base na Lib, com uma opção por emitente para quem não quiser.
+
+**Recomendação.** Opção 2, confirmando antes com o contador. Como a regra vale só até o fim de 2026, também é razoável não fazer nada se nenhum emitente do regime normal entrar em produção até lá.

@@ -115,6 +115,7 @@ fn servir() -> Result<(), Box<dyn std::error::Error>> {
         }
         let pool = inicial::garantir(&config.banco, &config.banco_inicial).await?;
         let estado = Estado::new(config, pool.clone());
+        estado.carregar_configuracoes().await?;
         estado.preaquecer();
         let app = rotas::router(estado);
         let ouvinte = tokio::net::TcpListener::bind(endereco).await?;

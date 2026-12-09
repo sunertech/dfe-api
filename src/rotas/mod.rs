@@ -35,6 +35,10 @@ pub fn router(estado: AppState) -> Router {
     let publicas = Router::new().route("/v1/saude", get(sistema::saude));
     let protegidas = Router::new()
         .route("/v1/sistema", get(sistema::sistema))
+        .route(
+            "/v1/configuracoes",
+            get(sistema::configuracoes).patch(sistema::alterar_configuracoes),
+        )
         .route("/v1/tabelas", get(tabelas::listar))
         .route(
             "/v1/tabelas/atualizar",

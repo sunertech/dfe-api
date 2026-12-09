@@ -5,8 +5,10 @@ use axum::extract::State;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use super::extrair::Corpo;
 use crate::db;
 use crate::db::inicial::CHAVE_BANCO_INICIAL;
+use crate::dominio::configuracoes;
 use crate::erro::ErroApi;
 use crate::estado::AppState;
 use crate::provedor::Estatisticas;
@@ -66,4 +68,29 @@ pub async fn sistema(State(estado): State<AppState>) -> Result<Json<Sistema>, Er
         },
         cache: estado.provedor.estatisticas().await,
     }))
+}
+
+/// Configurações com a situação do segredo (nunca o valor).
+async fn configuracoes_json(estado: &AppState) -> Result<Json<Value>, ErroApi> {
+    let mut corpo = serde_json::to_value(&*estado.configuracoes())?;
+    corpo["responsavel_tecnico_csrt_configurado"] =
+        configuracoes::csrt_configurado(&estado.pool).await?.into();
+    Ok(Json(corpo))
+}
+
+/// `GET /v1/configuracoes`.
+pub async fn configuracoes(State(estado): State<AppState>) -> Result<Json<Value>, ErroApi> {
+    configuracoes_json(&estado).await
+}
+
+/// `PATCH /v1/configuracoes`: *merge patch*; `null` volta ao padrão.
+pub async fn alterar_configuracoes(
+    State(estado): State<AppState>,
+    Corpo(mut alteracoes): Corpo<Value>,
+) -> Result<Json<Value>, ErroApi> {
+    if let Some(objeto) = alteracoes.as_object_mut() {
+        objeto.remove("responsavel_tecnico_csrt_configurado");
+    }
+    estado.alterar_configuracoes(alteracoes).await?;
+    configuracoes_json(&estado).await
 }
