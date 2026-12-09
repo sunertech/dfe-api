@@ -1,0 +1,15 @@
+[package]
+name = "dfe-api"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Servidor fiscal local (NFC-e, NF-e, NFS-e) sobre a DFe-Lib"
+license = "MIT"
+publish = false
+
+[dependencies]
+base64 = "0.23"
+clap = { version = "4", features = ["derive"] }
+dotenvy = "0.15"
+rand = "0.10"
+thiserror = "2"

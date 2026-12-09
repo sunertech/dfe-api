@@ -1,0 +1,7 @@
+/target
+/storage
+.env
+# Banco inicial gerado por `dfe-api preparar-banco` (artefato de distribuição, não vai para o git)
+/banco-inicial.db
+*.db-wal
+*.db-shm
