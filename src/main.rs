@@ -1,6 +1,5 @@
 //! CLI do `dfe-api` (plano §3).
 
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -8,9 +7,10 @@ use clap::{Parser, Subcommand};
 use dfe_api::config::Config;
 use dfe_api::db::inicial::{self, ler_arquivos};
 use dfe_api::db::referencia::{self, ErroImportacao, Opcoes, Tabela};
-use dfe_api::estado::Estado;
 use dfe_api::seguranca::{cripto, token};
-use dfe_api::{db, logs, rotas, worker};
+#[cfg(windows)]
+use dfe_api::servico;
+use dfe_api::{db, logs, servidor};
 
 /// Servidor fiscal local (NFC-e, NF-e, NFS-e).
 #[derive(Parser)]
@@ -65,6 +65,20 @@ enum Comando {
     GerarToken,
     /// Gera a chave mestra (32 bytes em base64) para a DFE_CHAVE_MESTRA.
     GerarChave,
+    /// Instala o dfe-api como serviço do Windows (pede um terminal de administrador).
+    #[cfg(windows)]
+    InstalarServico {
+        /// Só instala, sem iniciar agora.
+        #[arg(long)]
+        nao_iniciar: bool,
+    },
+    /// Para e remove o serviço do Windows, sem apagar os dados.
+    #[cfg(windows)]
+    DesinstalarServico,
+    /// Usado pelo Windows para iniciar o serviço.
+    #[cfg(windows)]
+    #[command(name = servico::COMANDO, hide = true)]
+    Servico,
 }
 
 fn main() -> ExitCode {
@@ -92,6 +106,12 @@ fn main() -> ExitCode {
             println!("{}", cripto::gerar_chave());
             Ok(())
         }
+        #[cfg(windows)]
+        Comando::InstalarServico { nao_iniciar } => instalar_servico(!nao_iniciar),
+        #[cfg(windows)]
+        Comando::DesinstalarServico => desinstalar_servico(),
+        #[cfg(windows)]
+        Comando::Servico => servico::executar().map_err(Into::into),
     };
     match resultado {
         Ok(()) => ExitCode::SUCCESS,
@@ -105,38 +125,36 @@ fn main() -> ExitCode {
 fn servir() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::carregar()?;
     let _guarda = logs::iniciar(&config)?;
-    runtime()?.block_on(async move {
-        let endereco = SocketAddr::new(config.host, config.porta);
-        if !config.host_loopback() {
-            tracing::warn!(
-                %endereco,
-                "DFE_HOST não é loopback: a API fica acessível pela rede"
-            );
-        }
-        let pool = inicial::garantir(&config.banco, &config.banco_inicial).await?;
-        let estado = Estado::new(config, pool.clone());
-        estado.carregar_configuracoes().await?;
-        rotas::idempotencia::limpar_interrompidas(&pool).await?;
-        worker::retomar(&estado).await?;
-        estado.preaquecer();
-        let app = rotas::router(estado.clone());
-        let ouvinte = tokio::net::TcpListener::bind(endereco).await?;
-        tracing::info!(%endereco, versao = env!("CARGO_PKG_VERSION"), "dfe-api no ar");
-        let workers = worker::iniciar(&estado);
-        let e = estado.clone();
-        axum::serve(ouvinte, app)
-            .with_graceful_shutdown(async move {
-                sinal_de_parada().await;
-                e.parar();
-            })
-            .await?;
-        // Também no caso de o servidor cair sozinho.
-        estado.parar();
-        workers.terminar().await;
-        pool.close().await;
-        tracing::info!("dfe-api encerrado");
-        Ok(())
-    })
+    runtime()?.block_on(servidor::servir(config, || (), sinal_de_parada()))
+}
+
+#[cfg(windows)]
+fn instalar_servico(iniciar: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let avisos = servico::instalar(iniciar)?;
+    let andamento = if iniciar {
+        "instalado e no ar"
+    } else {
+        "instalado"
+    };
+    println!(
+        "serviço {}: {andamento}, na conta {}",
+        servico::NOME,
+        servico::CONTA
+    );
+    for aviso in avisos {
+        println!("atenção: {aviso}");
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn desinstalar_servico() -> Result<(), Box<dyn std::error::Error>> {
+    servico::desinstalar()?;
+    println!(
+        "serviço {} removido (o .env e os dados continuam no lugar)",
+        servico::NOME
+    );
+    Ok(())
 }
 
 fn migrar() -> Result<(), Box<dyn std::error::Error>> {

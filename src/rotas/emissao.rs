@@ -28,9 +28,10 @@ use crate::erro::ErroApi;
 use crate::estado::{AppState, Trava};
 use crate::tempo::Instante;
 
-/// Rotas.
+/// Rotas (o roteador limita quantas rodam ao mesmo tempo).
 pub fn rotas() -> Router<AppState> {
     Router::new()
+        .route("/v1/vendas", post(criar_venda))
         .route("/v1/vendas/{id}/finalizar", post(finalizar))
         .route("/v1/nfce", post(nfce))
         .route("/v1/nfe", post(avulsa_nfe))

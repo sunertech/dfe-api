@@ -18,7 +18,7 @@ use crate::estado::AppState;
 /// Rotas.
 pub fn rotas() -> Router<AppState> {
     Router::new()
-        .route("/v1/vendas", get(listar).post(super::emissao::criar_venda))
+        .route("/v1/vendas", get(listar))
         .route("/v1/vendas/{id}", get(detalhar).patch(alterar))
         .route("/v1/vendas/{id}/itens", post(acrescentar_item))
         .route(

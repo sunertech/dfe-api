@@ -97,8 +97,11 @@ DFe-API/
 │   └── ferramentas/gerar_dados.py  # gera os CSVs a partir das fontes (só biblioteca padrão; --so escolhe as tabelas)
 ├── src/
 │   ├── main.rs                     # CLI (clap): servir | migrar | preparar-banco | atualizar-referencia <arquivo.db>
-│   │                               #      | gerar-token | gerar-chave | importar <tabela> <arquivo> | instalar-servico
+│   │                               #      | gerar-token | gerar-chave | importar <tabela> <arquivo>
+│   │                               #      | instalar-servico | desinstalar-servico
 │   ├── lib.rs                      # módulos da aplicação (os testes de integração usam a biblioteca)
+│   ├── servidor.rs                 # banco + rotas + workers, da subida à parada
+│   ├── servico.rs                  # serviço do Windows: instalação, acessos e execução
 │   ├── config.rs                   # lê e valida o .env
 │   ├── logs.rs                     # console + arquivo diário em DFE_LOGS (mantém 90 dias)
 │   ├── texto.rs                    # UTF-8/Windows-1252, normalização para busca, datas
@@ -134,6 +137,7 @@ DFe-API/
 │   │   ├── contexto.rs             # Contexto da Lib por emitente (em memória) + registro das comunicações
 │   │   ├── avulsa.rs               # emissão sem venda (catálogo do PDV)
 │   │   ├── nfe.rs                  # NF-e avulsa ou da venda
+│   │   ├── nfse.rs                 # NFS-e: emissão, reconciliação e cancelamento
 │   │   ├── reemissao.rs            # corrigir e reemitir, ou descartar, a nota rejeitada
 │   │   ├── emissao.rs              # verificar → reservar → preparar → assinar → VALIDAR (XSD) → PERSISTIR → transmitir
 │   │   ├── contingencia.rs         # política de entrada/saída
@@ -182,7 +186,8 @@ DFe-API/
 │   ├── emitentes.rs, cadastros.rs, configuracoes.rs
 │   ├── vendas.rs
 │   ├── emissao.rs                  # inclui o cupom em linhas na resposta e a numeração concorrente
-│   ├── reemissao.rs, nfe.rs
+│   ├── reemissao.rs, nfe.rs, nfse.rs
+│   ├── servico.rs, servidor.rs     # serviço do Windows; o servidor com porta aberta
 │   ├── notificacoes.rs, cancelamento.rs, inutilizacao.rs, relatorios.rs, manutencao.rs
 │   ├── sincronizacao.rs            # transmissão das pendentes, monitor da SEFAZ, retomada depois de queda
 │   ├── contingencia.rs
@@ -231,9 +236,9 @@ Parâmetros de **negócio** (timeouts SEFAZ, intervalos dos workers, contingênc
 4. **CORS desligado** por padrão; quando ligado, só as origens listadas.
 5. **Segredos em repouso cifrados** (AES-256-GCM com `DFE_CHAVE_MESTRA`): `.pfx` (BLOB no banco), senha do certificado, CSC, CSRT. Campos **somente escrita**: a API nunca os devolve.
    - Perder a `DFE_CHAVE_MESTRA` exige reenviar o certificado e o CSC. O backup do banco sozinho não expõe segredos.
-6. **Limites:** tamanho de corpo, timeout por requisição e limite de concorrência nas rotas de emissão.
+6. **Limites:** tamanho de corpo (`DFE_LIMITE_CORPO_KB`), 120 s por requisição e 16 emissões simultâneas (as demais esperam a vez).
 7. **Logs sem dados sensíveis:** sem token, senha, CSC nem XML completo no log de aplicação (XML só nas tabelas próprias).
-8. **Arquivo `.env` e pasta `storage/`** com ACL restrita ao usuário do serviço (feita pelo `instalar-servico`).
+8. **Arquivo `.env` e pasta `storage/`** com ACL restrita ao sistema, aos administradores e à conta do serviço, que só lê o `.env` (feita pelo `instalar-servico`, §8.1).
 
 ---
 
@@ -413,6 +418,17 @@ A Lib consulta o `Provedor` a cada nota e item, quase sempre com as mesmas chave
 
 Desligamento gracioso: termina a tarefa em andamento e grava o estado antes de sair.
 
+### 8.1 Serviço do Windows
+
+`dfe-api instalar-servico`, num terminal de administrador, instala o serviço `dfe-api` e o inicia (`--nao-iniciar` só instala). Repetir o comando atualiza a instalação.
+
+- **Início:** automático, com a máquina.
+- **Falha:** o Windows reinicia o serviço depois de 5 s, 30 s e, daí em diante, 60 s. Vale para o processo que cai e para o que para por erro.
+- **Conta:** `NT SERVICE\dfe-api`, conta virtual sem senha e sem privilégios de administrador.
+- **Acessos:** `.env` e `storage/` deixam de herdar os da pasta de cima e ficam só com o sistema, os administradores (tudo) e o serviço (ler o `.env`, alterar o `storage/`). O `DFE_STORAGE` precisa ser uma pasta só do dfe-api: raiz de disco ou pasta que contenha o executável, o Windows ou o perfil do usuário é recusada. Banco, backups e logs configurados fora do `storage/` só ganham o acesso do serviço, com um aviso.
+- **Parada:** `sc stop dfe-api` ou o desligamento da máquina fazem o desligamento gracioso.
+- **Remoção:** `dfe-api desinstalar-servico` para e remove o serviço; o `.env` e os dados ficam.
+
 ---
 
 ## 9. Etapas de implementação
@@ -431,7 +447,7 @@ Desligamento gracioso: termina a tarefa em andamento e grava o estado antes de s
 | F7 | ✅ | Eventos (cancelamento), inutilização, exportação, relatórios | E5 | Cancelamento, inutilização e ZIP do contador |
 | F8 | ✅ | NF-e 55 (SVC, CC-e, DANFE PDF) | E7 | Venda a CNPJ e devolução autorizadas |
 | F9 | ✅ | NFS-e Nacional | E8 | Emissão, reconciliação, substituição e cancelamento com a Sefin simulada; DPS autorizada na produção restrita (pendente, ver abaixo) |
-| F10 |  | Instalação como serviço do Windows (`instalar-servico`) | — | Inicia com a máquina; reinicia sozinho após falha; ACL de `.env` e `storage/` |
+| F10 | ✅ | Instalação como serviço do Windows (`instalar-servico`) | — | Inicia com a máquina; reinicia sozinho após falha; ACL de `.env` e `storage/` |
 
 Fora do v1 (endpoint já desenhado): envio da nota por e-mail.
 

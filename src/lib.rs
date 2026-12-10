@@ -10,6 +10,9 @@ pub mod logs;
 pub mod provedor;
 pub mod rotas;
 pub mod seguranca;
+#[cfg(windows)]
+pub mod servico;
+pub mod servidor;
 pub mod tempo;
 pub mod texto;
 pub mod travas;

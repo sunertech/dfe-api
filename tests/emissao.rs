@@ -11,6 +11,7 @@ use comum::loja::Loja;
 use comum::sefaz::{Resposta, Servico, tag};
 use comum::{chamar, get, tipo};
 use dfe::danfe::CupomFormatado;
+use dfe_api::rotas::EMISSOES_SIMULTANEAS;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 
@@ -598,4 +599,31 @@ async fn emissao_em_2027() {
     assert_eq!(status, StatusCode::CREATED, "{r}");
     let enviado = l.api.sefaz.ultimo(Servico::Autorizacao);
     assert!(!enviado.contains("<PIS>"), "{enviado}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn emissoes_alem_do_limite_esperam_a_vez() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = std::sync::Arc::new(Loja::nova(dir.path()).await);
+    let demora = Duration::from_secs(1);
+    l.api
+        .sefaz
+        .sempre(Servico::Autorizacao, Resposta::Demora(demora));
+    let mut tarefas = tokio::task::JoinSet::new();
+    for _ in 0..=EMISSOES_SIMULTANEAS {
+        let l = l.clone();
+        tarefas.spawn(async move { l.api.post("/v1/vendas", venda(&l, json!({}))).await });
+    }
+    let (status, r) = tarefas.join_next().await.unwrap().unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{r}");
+    // Enquanto isso, consultar não espera.
+    assert_eq!(l.api.get("/v1/vendas").await.0, StatusCode::OK);
+    // A última ainda não tinha chegado à SEFAZ quando a primeira terminou.
+    let inicio = std::time::Instant::now();
+    while tarefas.join_next().await.is_some() {}
+    assert!(inicio.elapsed() > demora / 2, "{:?}", inicio.elapsed());
+    assert_eq!(
+        l.api.sefaz.quantos(Servico::Autorizacao),
+        EMISSOES_SIMULTANEAS + 1
+    );
 }

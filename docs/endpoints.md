@@ -361,6 +361,7 @@ A série é cadastrada com `modelo: "nfse"`. Tomador estrangeiro ainda não é a
 | `404` | Recurso inexistente |
 | `409` | Conflito: estado não permite a ação, `Idempotency-Key` reutilizada com outro corpo, faixa de inutilização com nota válida, certificado ativo |
 | `422` | **Rejeição/denegação da SEFAZ** (`type …/rejeicao-sefaz`: `cstat`, `motivo`, `nota_id`) ou **falha no XSD** (`type …/validacao-xsd`: lista de erros do schema, `nota_id`). Nos dois casos a nota existe e pode ser corrigida via `/reemitir` ou descartada via `/descartar` |
+| `408` | A requisição passou de 120 s. A emissão continua: repita com a mesma `Idempotency-Key` ou consulte a nota |
 | `413` | Corpo maior que o limite da rota |
 | `429` | Consulta de status antes do intervalo mínimo (proteção contra cStat 656) |
 | `503` | Sem certificado válido / emitente não configurado / tabelas obrigatórias ausentes (o banco inicial já traz todas) |

@@ -30,6 +30,7 @@ use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::middleware::from_fn_with_state;
 use axum::routing::{get, post};
+use tower::limit::GlobalConcurrencyLimitLayer;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
@@ -38,11 +39,16 @@ use crate::erro::ErroApi;
 use crate::estado::AppState;
 use crate::seguranca::{host, token};
 
-/// Tempo máximo de uma requisição.
-pub const TIMEOUT_REQUISICAO: Duration = Duration::from_secs(60);
+/// Tempo máximo de uma requisição: folga sobre o `timeout_nfe_ms` (60 s por padrão), para o PDV
+/// receber a resposta da emissão em vez de um `408`.
+pub const TIMEOUT_REQUISICAO: Duration = Duration::from_secs(120);
+
+/// Emissões ao mesmo tempo, somando todas as rotas; as demais esperam a vez.
+pub const EMISSOES_SIMULTANEAS: usize = 16;
 
 /// Monta o roteador com todos os middlewares.
 pub fn router(estado: AppState) -> Router {
+    let limite = GlobalConcurrencyLimitLayer::new(EMISSOES_SIMULTANEAS);
     let publicas = Router::new().route("/v1/saude", get(sistema::saude));
     let protegidas = Router::new()
         .route("/v1/sistema", get(sistema::sistema))
@@ -63,7 +69,7 @@ pub fn router(estado: AppState) -> Router {
         .merge(emitentes::rotas())
         .merge(comercial::rotas())
         .merge(vendas::rotas())
-        .merge(emissao::rotas())
+        .merge(emissao::rotas().layer(limite))
         .merge(notas::rotas())
         .merge(notificacoes::rotas())
         .merge(sefaz::rotas())
