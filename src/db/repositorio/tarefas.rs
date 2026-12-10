@@ -121,8 +121,16 @@ impl NovaTarefa {
     /// Tarefa sobre uma nota.
     pub fn da_nota(tipo: TipoTarefa, nota_id: i64, executar_apos: DateTime<Utc>) -> Self {
         Self {
-            tipo,
             nota_id: Some(nota_id),
+            ..Self::nova(tipo, executar_apos)
+        }
+    }
+
+    /// Tarefa que não é de uma nota.
+    pub fn nova(tipo: TipoTarefa, executar_apos: DateTime<Utc>) -> Self {
+        Self {
+            tipo,
+            nota_id: None,
             inutilizacao_id: None,
             depende_de: None,
             parametros: None,

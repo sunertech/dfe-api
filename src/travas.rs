@@ -11,6 +11,8 @@ pub enum Trava {
     Nota(i64),
     /// Venda.
     Venda(i64),
+    /// Backup.
+    Backup,
 }
 
 /// Travas tomadas.

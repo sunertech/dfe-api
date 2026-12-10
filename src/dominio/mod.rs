@@ -2,6 +2,7 @@
 
 pub mod alertas;
 pub mod avulsa;
+pub mod backup;
 pub mod cancelamento;
 pub mod configuracoes;
 pub mod contexto;

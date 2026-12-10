@@ -68,6 +68,8 @@ pub struct Sinais {
     pub fila: Notify,
     /// Há nota a reconciliar.
     pub reconciliador: Notify,
+    /// Vale ver se está na hora da manutenção.
+    pub manutencao: Notify,
     /// Vale consultar a SEFAZ.
     pub monitor: Notify,
 }
@@ -181,9 +183,16 @@ impl Estado {
 
     /// Recarrega os dados de referência: limpa o cache do Provedor e o pré-aquece em segundo
     /// plano. Chamar depois do commit de uma importação ou atualização.
-    pub fn referencia_mudou(&self) {
+    pub fn referencia_mudou(self: &Arc<Self>) {
         self.provedor.limpar_cache();
         self.preaquecer();
+        // O NCM de algum produto pode ter deixado de valer.
+        let estado = self.clone();
+        tokio::spawn(async move {
+            if let Err(erro) = crate::worker::manutencao::conferir_ncms(&estado).await {
+                tracing::warn!(%erro, "NCM dos produtos não conferido");
+            }
+        });
     }
 
     /// Pré-aquece o cache do Provedor em segundo plano.

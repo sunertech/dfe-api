@@ -4,6 +4,7 @@
 //! rota. Só `GET /v1/saude` dispensa o token; rota desconhecida sem token dá `401` (não revela
 //! quais rotas existem).
 
+pub mod backups;
 pub mod cadastros;
 pub mod comercial;
 pub mod emissao;
@@ -67,6 +68,7 @@ pub fn router(estado: AppState) -> Router {
         .merge(notificacoes::rotas())
         .merge(sefaz::rotas())
         .merge(relatorios::rotas())
+        .merge(backups::rotas())
         .merge(eventos::rotas())
         .merge(inutilizacoes::rotas())
         .merge(tarefas::rotas())

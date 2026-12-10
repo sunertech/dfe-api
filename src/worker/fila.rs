@@ -9,7 +9,7 @@ use crate::dominio::{alertas, cancelamento, emissao::Envio};
 use crate::erro::ErroApi;
 use crate::estado::AppState;
 use crate::tempo::Instante;
-use crate::worker::sincronizador;
+use crate::worker::{manutencao, sincronizador};
 
 /// Espera depois da primeira tentativa.
 const ESPERA_INICIAL: i64 = 30;
@@ -75,9 +75,14 @@ async fn executar(estado: &AppState, t: &Tarefa) -> Result<Desfecho, ErroApi> {
             let nota = t.nota_id.ok_or_else(|| falta("nota"))?;
             cancelar(estado, t, nota).await
         }
-        TipoTarefa::Evento | TipoTarefa::Email | TipoTarefa::Backup => Ok(Desfecho::Falhou(
-            format!("tarefa {} ainda não existe", t.tipo),
-        )),
+        TipoTarefa::Backup => {
+            manutencao::diaria(estado).await?;
+            Ok(Desfecho::Concluida)
+        }
+        TipoTarefa::Evento | TipoTarefa::Email => Ok(Desfecho::Falhou(format!(
+            "tarefa {} ainda não existe",
+            t.tipo
+        ))),
     }
 }
 

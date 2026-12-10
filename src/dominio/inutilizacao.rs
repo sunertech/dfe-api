@@ -166,9 +166,8 @@ pub async fn pedir(estado: &AppState, mut pedido: PedidoDeFaixa) -> Result<Inuti
         Err(ErroApi::Indisponivel(motivo)) => {
             tracing::info!(inutilizacao = inutilizacao.id, %motivo, "inutilização adiada");
             let tarefa = NovaTarefa {
-                nota_id: None,
                 inutilizacao_id: Some(inutilizacao.id),
-                ..NovaTarefa::da_nota(TipoTarefa::Inutilizar, 0, estado.agora())
+                ..NovaTarefa::nova(TipoTarefa::Inutilizar, estado.agora())
             };
             let mut conexao = estado.pool.acquire().await?;
             tarefas::criar(&mut conexao, &tarefa).await?;

@@ -4,6 +4,7 @@
 //! intervalo configurado (ou antes, quando alguém avisa).
 
 pub mod fila;
+pub mod manutencao;
 pub mod monitor_sefaz;
 pub mod sincronizador;
 
@@ -55,6 +56,13 @@ pub fn iniciar(estado: &AppState) -> Workers {
         move |c| segundos(c.intervalo_monitor_contingencia_s),
         |s| &s.monitor,
         |e| async move { monitor_sefaz::ciclo(&e).await },
+    ));
+    lacos.spawn(laco(
+        estado.clone(),
+        "manutencao",
+        move |_| segundos(60),
+        |s| &s.manutencao,
+        |e| async move { manutencao::ciclo(&e).await },
     ));
     Workers(lacos)
 }
