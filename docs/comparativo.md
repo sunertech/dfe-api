@@ -120,7 +120,7 @@ Ficam fora por decisão do projeto: NFS-e municipal, CT-e, MDF-e, SAT e impress�
 
 | Projeto | Versão analisada |
 |---|---|
-| DFe-Lib e DFe-API | commits `ecd835c` e `67e8cec` |
+| DFe-Lib e DFe-API | commits `ee8a4ee` e `a59ebdd` |
 | [sped-nfe](https://github.com/nfephp-org/sped-nfe) | 13 commits depois da v5.2.11 (`4823371`, 08/12/2026) |
 | [ACBr](https://projetoacbr.com.br/) | Trunk2, com registro de alterações até 07/12/2026 |
 | [dfe](https://github.com/grandchef/dfe) | v5.0.11 (`3035ea4`, 08/06/2026) |
