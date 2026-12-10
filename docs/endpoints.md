@@ -1,4 +1,6 @@
-# DFe-API — Endpoints (desenho, sem implementação)
+# DFe-API — Endpoints (desenho)
+
+> Para integrar um sistema, use [`docs/api/`](api/inicio.md): só o que está implementado, com exemplos conferidos. Este arquivo é o desenho original e inclui rotas que ficaram fora do v1.
 
 > Parte do [plano da API](plano.md). Tabelas em [`banco.md`](banco.md).
 

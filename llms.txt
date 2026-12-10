@@ -1,0 +1,29 @@
+# DFe-API
+
+> Servidor fiscal local, em HTTP e JSON, que emite NFC-e, NF-e e NFS-e para o PDV. Roda no Windows, na máquina da loja, e continua emitindo NFC-e sem internet.
+
+Para integrar um PDV, leia `llms-full.txt`: é toda a documentação num arquivo só. As regras que mais causam erro:
+
+- Toda chamada leva `Authorization: Bearer <DFE_TOKEN>`. O endereço padrão é `http://127.0.0.1:8750`.
+- Valores e quantidades são texto (`"12.50"`), nunca número.
+- Campo desconhecido é recusado com `400`.
+- Emissão leva `Idempotency-Key`, uma por pedido.
+- `201` quer dizer nota `autorizada` ou em `contingencia`: as duas valem. `202` quer dizer sem resposta: não emita outra, consulte `GET /v1/notas/{id}`. `422` quer dizer recusada pela SEFAZ.
+- O PDV não calcula impostos nem trata a queda da SEFAZ: a API faz.
+
+## Documentação
+
+- [Tudo num arquivo só](https://raw.githubusercontent.com/sunertech/dfe-api/main/llms-full.txt): a melhor opção para dar a um assistente
+- [Começo rápido](https://raw.githubusercontent.com/sunertech/dfe-api/main/docs/api/inicio.md): regras gerais, situações da nota e a primeira venda
+- [Configurar a loja](https://raw.githubusercontent.com/sunertech/dfe-api/main/docs/api/configuracao.md): emitente, certificado, CSC, séries, caixas, formas de pagamento e parâmetros
+- [Cadastros](https://raw.githubusercontent.com/sunertech/dfe-api/main/docs/api/cadastros.md): produtos, perfis tributários, clientes, serviços e tabelas oficiais
+- [Vendas e cupom](https://raw.githubusercontent.com/sunertech/dfe-api/main/docs/api/vendas.md): vender, finalizar e imprimir
+- [Notas fiscais](https://raw.githubusercontent.com/sunertech/dfe-api/main/docs/api/notas.md): NFC-e, NF-e e NFS-e avulsas, consulta, correção, cancelamento e inutilização
+- [SEFAZ fora do ar e avisos](https://raw.githubusercontent.com/sunertech/dfe-api/main/docs/api/contingencia.md): contingência, notificações e alertas
+- [Relatórios, contador e backup](https://raw.githubusercontent.com/sunertech/dfe-api/main/docs/api/relatorios.md)
+- [Erros](https://raw.githubusercontent.com/sunertech/dfe-api/main/docs/api/erros.md): formato, códigos e o que fazer
+
+## Opcional
+
+- [README](https://raw.githubusercontent.com/sunertech/dfe-api/main/README.md): instalação
+- [DFe-Lib](https://github.com/sunertech/dfe-lib): a biblioteca Rust que monta, assina e transmite as notas

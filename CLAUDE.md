@@ -7,6 +7,7 @@ Este arquivo e `.claude/rules/*.md` são a memória do projeto para o Claude Cod
 - [`docs/plano.md`](docs/plano.md): arquitetura, fluxos, etapas F0–F10 (§9) e decisões tomadas (§11).
 - [`docs/decisoes-em-aberto.md`](docs/decisoes-em-aberto.md): decisões pendentes (A10 em diante). Quando uma for decidida, vai para o §11 do plano com o mesmo número.
 - [`docs/banco.md`](docs/banco.md), [`docs/endpoints.md`](docs/endpoints.md) e [`docs/storage.md`](docs/storage.md): atualizar junto com o código que eles descrevem.
+- [`docs/api/`](docs/api/): documentação para quem integra o PDV, sem notas internas. Mudou uma rota ou um campo, atualizar a página e rodar `powershell -ExecutionPolicy Bypass -File scripts/gerar-llms.ps1`, que refaz o `llms-full.txt`.
 
 ## Como trabalhar
 

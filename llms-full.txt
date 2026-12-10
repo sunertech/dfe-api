@@ -1,0 +1,1128 @@
+# Documentação da DFe-API
+
+> Servidor fiscal local, em HTTP e JSON, que emite NFC-e, NF-e e NFS-e para o PDV. Este arquivo tem toda a documentação, para um assistente de IA integrar um sistema à API. Todos os exemplos levam também o cabeçalho `Authorization: Bearer <DFE_TOKEN>`.
+
+---
+
+# Começo rápido
+
+A DFe-API emite NFC-e, NF-e e NFS-e para o PDV. Ela roda na máquina da loja e cuida do que vem depois da venda: calcula os tributos, numera, assina, transmite e entra em contingência quando a SEFAZ não responde.
+
+## Regras que valem para toda chamada
+
+1. **Endereço:** `http://127.0.0.1:8750` (a porta é a `DFE_PORTA` do `.env`).
+2. **Token:** toda chamada leva `Authorization: Bearer <DFE_TOKEN>`. A única exceção é `GET /v1/saude`.
+3. **JSON:** envie `Content-Type: application/json`. Campo desconhecido é erro `400`, não é ignorado.
+4. **Valores e quantidades são texto**, com ponto: `"12.50"`. O número `12.50`, sem aspas, é erro. A resposta pode vir sem os zeros do fim (`"12.5"`): converta antes de comparar.
+5. **Documentos** (CPF, CNPJ, CEP) podem ir com ou sem máscara.
+6. **Datas** saem no fuso da loja: `2026-12-09T10:15:00-03:00`. Períodos usam `?de=2026-12-01&ate=2026-12-31`, com o último dia incluído.
+7. **Listas** vêm em páginas: `?pagina=1&por_pagina=50` (até 500) → `{"dados": [...], "pagina": 1, "por_pagina": 50, "total": 120}`.
+8. **Emissão leva `Idempotency-Key`**, um texto único por pedido. Se a conexão cair, repita com a mesma chave e o mesmo corpo: a API devolve a mesma resposta, sem emitir duas vezes.
+9. **Não calcule impostos.** Eles saem do perfil tributário do produto.
+10. **A API não imprime.** Ela devolve o cupom em linhas prontas, e o PDV manda para a impressora.
+
+## O que a resposta da emissão significa
+
+| Status | Situação da nota | O que fazer |
+|---|---|---|
+| `201` | `autorizada` | Entregue o cupom |
+| `201` | `contingencia` | Entregue o cupom. A nota vale, e a API transmite depois |
+| `202` | `incerta`, `assinada` ou `transmitindo` | A SEFAZ ainda não respondeu. **Não emita outra.** Consulte `GET /v1/notas/{id}` até mudar |
+| `400` | não existe nota | Corrija os campos de `erros` e repita. Nenhum número foi gasto |
+| `422` | `rejeitada` ou `denegada` | A SEFAZ recusou. Corrija com `POST /v1/notas/{id}/reemitir` ou abandone com `/descartar` |
+
+Um `202` repetido com a mesma `Idempotency-Key` devolve o mesmo `202`: para saber o resultado, consulte a nota.
+
+## Situações da nota
+
+| Situação | Significa |
+|---|---|
+| `criada`, `assinada`, `transmitindo` | Em andamento. Passa sozinha para outra |
+| `autorizada` | Vale |
+| `contingencia` | NFC-e emitida sem internet. Vale, e falta transmitir |
+| `incerta` | Não se sabe se a SEFAZ recebeu. A API consulta e resolve sozinha |
+| `rejeitada` | Recusada. Pode ser corrigida e reenviada com o mesmo número |
+| `denegada` | Recusada em definitivo |
+| `cancelada` | Cancelada na SEFAZ |
+| `substituida` | Trocada por outra nota |
+| `descartada` | Abandonada antes de valer. O número é inutilizado |
+| `inutilizada` | Número inutilizado na SEFAZ |
+
+## A primeira venda
+
+Depois de configurar a loja, uma chamada cria a venda, emite a nota e devolve o cupom:
+
+```http
+POST /v1/vendas
+Idempotency-Key: 6b1e2c8a-1d2f-4c51-9a77-1f0a5b7c9e10
+
+{
+  "caixa_id": 1,
+  "itens": [{ "produto_id": 1, "quantidade": "2" }],
+  "pagamentos": [{ "forma_pagamento_id": 1, "valor": "30.00" }],
+  "finalizar": true
+}
+```
+
+Resposta `201` (resumida):
+
+```json
+{
+  "nota": {
+    "id": 1,
+    "situacao": "autorizada",
+    "numero": 1,
+    "chave": "41261206157250000116650010000000011830847068",
+    "protocolo": "141260000000001",
+    "valor_total": "25"
+  },
+  "venda": { "id": 1, "estado": "finalizada", "total": "25", "pago": "30", "troco": "5" },
+  "cupom": { "versao": "1", "colunas": 48, "vias": [{ "via": "consumidor", "linhas": [] }] }
+}
+```
+
+A mesma chamada em PowerShell:
+
+```powershell
+$venda = '{"caixa_id":1,"itens":[{"produto_id":1,"quantidade":"2"}],"pagamentos":[{"forma_pagamento_id":1,"valor":"30.00"}],"finalizar":true}'
+Invoke-RestMethod http://127.0.0.1:8750/v1/vendas -Method Post -Body $venda -ContentType application/json -Headers @{
+    Authorization     = "Bearer $env:DFE_TOKEN"
+    'Idempotency-Key' = [guid]::NewGuid()
+}
+```
+
+Em JavaScript:
+
+```js
+const resposta = await fetch("http://127.0.0.1:8750/v1/vendas", {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+    "Idempotency-Key": crypto.randomUUID(),
+  },
+  body: JSON.stringify({
+    caixa_id: 1,
+    itens: [{ produto_id: 1, quantidade: "2" }],
+    pagamentos: [{ forma_pagamento_id: 1, valor: "30.00" }],
+    finalizar: true,
+  }),
+});
+```
+
+Em PHP:
+
+```php
+$ch = curl_init('http://127.0.0.1:8750/v1/vendas');
+curl_setopt_array($ch, [
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_HTTPHEADER => [
+        "Authorization: Bearer $token",
+        'Content-Type: application/json',
+        'Idempotency-Key: ' . bin2hex(random_bytes(16)),
+    ],
+    CURLOPT_POSTFIELDS => json_encode([
+        'caixa_id' => 1,
+        'itens' => [['produto_id' => 1, 'quantidade' => '2']],
+        'pagamentos' => [['forma_pagamento_id' => 1, 'valor' => '30.00']],
+        'finalizar' => true,
+    ]),
+]);
+$resposta = json_decode(curl_exec($ch), true);
+$status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+```
+
+## Funcionando?
+
+| Rota | Para quê |
+|---|---|
+| `GET /v1/saude` | Sem token. `{"status":"ok"}` se a API está no ar |
+| `GET /v1/sistema` | Versão, emitentes com a validade do certificado, contingências abertas, alertas e notas pendentes |
+
+---
+
+# Configurar a loja
+
+O que precisa existir antes da primeira nota, na ordem. Cada passo usa o `id` que o anterior devolveu.
+
+| # | Passo | Rota |
+|---|---|---|
+| 1 | Emitente (a empresa) | `POST /v1/emitentes` |
+| 2 | Certificado digital A1 | `POST /v1/emitentes/{id}/certificados` |
+| 3 | CSC da NFC-e | `PUT /v1/emitentes/{id}/csc` |
+| 4 | Série e numeração | `POST /v1/emitentes/{id}/series` |
+| 5 | Caixa (PDV) | `POST /v1/caixas` |
+| 6 | Forma de pagamento | `POST /v1/formas-pagamento` |
+| 7 | Unidade, perfil tributário e produto | ver Cadastros |
+
+## 1. Emitente
+
+### POST /v1/emitentes
+
+```http
+POST /v1/emitentes
+
+{
+  "documento": "06.157.250/0001-16",
+  "razao_social": "Restaurante de Teste LTDA",
+  "fantasia": "Teste Grill",
+  "ie": "9000000067",
+  "regime": "simples",
+  "logradouro": "Rua das Flores",
+  "numero": "100",
+  "bairro": "Centro",
+  "municipio_codigo": 4118402,
+  "cep": "87701-000"
+}
+```
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `documento` | texto | sim | CNPJ, ou CPF onde a UF aceita |
+| `razao_social` | texto | sim | Até 60 caracteres |
+| `fantasia` | texto | não | Até 60 caracteres |
+| `ie` | texto | sim | Inscrição estadual, ou `ISENTO` |
+| `regime` | texto | sim | `simples`, `simples_excesso`, `normal` ou `mei` |
+| `logradouro`, `numero`, `bairro` | texto | sim | Até 60 caracteres cada |
+| `complemento` | texto | não | |
+| `municipio_codigo` | inteiro | sim | Código IBGE de 7 dígitos. Procure em `GET /v1/municipios?uf=PR&busca=paranavai` |
+| `cep` | texto | sim | 8 dígitos |
+| `ambiente` | texto | não | `homologacao` (padrão, sem valor fiscal) ou `producao` |
+| `qrcode_versao` | inteiro | não | `2` (padrão) ou `3` |
+| `iest`, `im`, `cnae`, `telefone`, `email` | texto | não | |
+| `ativo` | booleano | não | `true` |
+
+Resposta `201`: o emitente, com `id`, `uf`, `municipio` e `csc_configurado`.
+
+**Passar para produção:** `PATCH /v1/emitentes/{id}` com `{"ambiente": "producao"}`. O CSC e as séries são de cada ambiente: cadastre os de produção antes.
+
+Outras rotas: `GET /v1/emitentes`, `GET /v1/emitentes/{id}`, `PATCH /v1/emitentes/{id}`.
+
+## 2. Certificado
+
+### POST /v1/emitentes/{id}/certificados
+
+Envio em `multipart/form-data`, com `arquivo` (o `.pfx`) e `senha`:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" -F arquivo=@certificado.pfx -F senha=minhasenha \
+     http://127.0.0.1:8750/v1/emitentes/1/certificados
+```
+
+Resposta `201`: titular, validade e `ativo`. A API confere a senha, se o CNPJ é o do emitente (a filial pode usar o da matriz) e a validade. O arquivo e a senha ficam cifrados e nunca são devolvidos. Só certificado A1.
+
+Outras rotas: `GET /v1/emitentes/{id}/certificados`, `POST /v1/certificados/{id}/ativar`, `DELETE /v1/certificados/{id}` (só inativo).
+
+## 3. CSC
+
+### PUT /v1/emitentes/{id}/csc
+
+O código de segurança da NFC-e, obtido no site da SEFAZ. Só para NFC-e.
+
+```http
+PUT /v1/emitentes/1/csc
+
+{ "ambiente": "homologacao", "id": "1", "csc": "GPB0JBWLUR6HWFTVEAS6RJ69GPCROFPBBB8G" }
+```
+
+Resposta `204`, sem corpo.
+
+## 4. Séries
+
+### POST /v1/emitentes/{id}/series
+
+```http
+POST /v1/emitentes/1/series
+
+{ "modelo": "nfce", "serie": 1, "proximo_numero": 1 }
+```
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `modelo` | texto | sim | `nfce`, `nfe` ou `nfse` |
+| `serie` | inteiro | sim | 0 a 999 (NFS-e: até 99999) |
+| `proximo_numero` | inteiro | não | `1`. Quem já emite por outro sistema informa o próximo número livre |
+| `ambiente` | texto | não | O do emitente |
+
+Resposta `201`:
+
+```json
+{ "id": 1, "emitente_id": 1, "modelo": "nfce", "ambiente": "homologacao", "serie": 1, "proximo_numero": 1, "ativo": true }
+```
+
+Outras rotas: `GET /v1/emitentes/{id}/series`, `PATCH /v1/series/{id}` (`proximo_numero`, nunca para um já usado, e `ativo`), `GET /v1/series/{id}/lacunas` (números pulados ou sem nota válida).
+
+## 5. Caixa
+
+### POST /v1/caixas
+
+```http
+POST /v1/caixas
+
+{ "emitente_id": 1, "descricao": "Caixa 1", "serie_nfce_id": 1 }
+```
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `emitente_id` | inteiro | sim | |
+| `descricao` | texto | sim | Até 60 caracteres |
+| `serie_nfce_id`, `serie_nfe_id` | inteiro | não | Séries que o caixa usa |
+| `cupom_colunas` | inteiro | não | Largura do cupom: `48` (80 mm, padrão) ou `32` (58 mm) |
+| `cupom_colunas_condensado` | inteiro | não | Largura na fonte condensada (80 mm: `64`) |
+
+Outras rotas: `GET /v1/caixas`, `GET`, `PATCH` e `DELETE /v1/caixas/{id}`.
+
+## 6. Formas de pagamento
+
+### POST /v1/formas-pagamento
+
+```http
+POST /v1/formas-pagamento
+
+{ "descricao": "Dinheiro", "codigo_sefaz": "01" }
+```
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `descricao` | texto | sim | Única |
+| `codigo_sefaz` | texto | sim | `01` dinheiro, `03` crédito, `04` débito, `10` vale-alimentação, `11` vale-refeição, `17` PIX dinâmico, `20` PIX estático, `99` outros |
+| `integrado` | booleano | não | `true` se o TEF é integrado ao sistema |
+| `credenciadora_cnpj` | texto | não | CNPJ da maquininha |
+| `bandeira` | texto | não | `visa`, `mastercard`, `elo`… |
+
+Outras rotas: `GET /v1/formas-pagamento`, `GET`, `PATCH` e `DELETE /v1/formas-pagamento/{id}`.
+
+## Contador e outros autorizados a baixar o XML
+
+`GET` e `PUT /v1/emitentes/{id}/autorizados-xml`. O `PUT` troca a lista inteira.
+
+## Parâmetros
+
+`GET /v1/configuracoes` mostra todos. `PATCH /v1/configuracoes` muda os informados, sem reiniciar; `null` volta ao padrão.
+
+| Parâmetro | Padrão | Descrição |
+|---|---|---|
+| `fuso_horario` | `America/Sao_Paulo` | Fuso das respostas e dos relatórios |
+| `contingencia_automatica` | `true` | Emitir off-line sozinha quando a SEFAZ não responde |
+| `prazo_contingencia_h` | `24` | Prazo para transmitir as notas off-line |
+| `timeout_nfce_ms` | `5000` | Espera pela SEFAZ antes da contingência |
+| `timeout_nfe_ms` | `60000` | Espera pela SEFAZ na NF-e |
+| `prazo_cancelamento_nfce_min` | `30` | Prazo de cancelamento da NFC-e |
+| `prazo_cancelamento_nfe_h` | `24` | Prazo de cancelamento da NF-e |
+| `inutilizacao_automatica` | `true` | Inutilizar sozinha o número das notas descartadas |
+| `limite_identificacao_nfce` | `10000` | Valor a partir do qual a NFC-e exige CPF ou CNPJ (`0` = nunca) |
+| `cupom_formato_resposta` | `linhas` | Cupom na emissão: `linhas`, `dados` ou `nenhum` |
+| `cupom.mensagem_contribuinte` | — | Mensagem no rodapé de toda nota |
+| `backup.horario`, `backup.manter` | `03:00`, `7` | Backup diário |
+| `responsavel_tecnico` | — | `{cnpj, contato, email, telefone, csrt_id?}` da empresa do sistema |
+| `alerta_certificado_dias` | `30` | Aviso antes do vencimento do certificado |
+
+---
+
+# Cadastros
+
+Clientes, produtos, unidades, formas de pagamento, perfis tributários, serviços e caixas funcionam do mesmo jeito:
+
+| Rota | O que faz |
+|---|---|
+| `GET /v1/{recurso}` | Lista. `?busca=` procura sem acento nem maiúscula; `?arquivados=true` inclui os arquivados |
+| `POST /v1/{recurso}` | Cria → `201` |
+| `GET /v1/{recurso}/{id}` | Mostra |
+| `PATCH /v1/{recurso}/{id}` | Altera só o que veio. `null` limpa o campo |
+| `DELETE /v1/{recurso}/{id}` | Remove → `{"situacao": "removido"}`. Se já foi usado em venda ou nota: `arquivado` ou `desativado` |
+
+Recursos: `clientes`, `produtos`, `unidades`, `formas-pagamento`, `perfis-tributarios`, `servicos`, `caixas`.
+
+Formas de pagamento e caixas estão em Configurar a loja.
+
+## Unidades
+
+### POST /v1/unidades
+
+```http
+POST /v1/unidades
+
+{ "sigla": "UN" }
+```
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `sigla` | texto | sim | Até 6 caracteres |
+| `descricao` | texto | não | |
+| `casas_decimais` | inteiro | não | Casas da quantidade, de 0 (padrão) a 4. Venda por quilo: `3` |
+
+## Perfis tributários
+
+As regras de imposto, compartilhadas por vários produtos. Quem define os códigos é o contador.
+
+### POST /v1/perfis-tributarios
+
+Exemplo para revenda no Simples Nacional:
+
+```http
+POST /v1/perfis-tributarios
+
+{
+  "nome": "Revenda",
+  "cfop_interno": 5102,
+  "cfop_interestadual": 6102,
+  "icms_codigo": "102",
+  "pis_cst": "49",
+  "cofins_cst": "49"
+}
+```
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `nome` | texto | sim | Único, até 60 caracteres |
+| `cfop_interno` | inteiro | sim | Venda dentro do estado (começa em 5) |
+| `cfop_interestadual` | inteiro | não | Venda para outro estado (começa em 6) |
+| `icms_codigo` | texto | sim | CSOSN de 3 dígitos (Simples) ou CST de 2 dígitos (regime normal) |
+| `icms_aliquota`, `icms_reducao_base`, `icms_fcp_aliquota` | texto | conforme o código | Percentuais |
+| `icms_st_mva`, `icms_st_aliquota` | texto | conforme o código | Substituição tributária |
+| `icms_beneficio` | texto | não | Código de benefício fiscal (cBenef) |
+| `pis_cst`, `cofins_cst` | texto | sim | CST de 2 dígitos |
+| `pis_aliquota`, `cofins_aliquota` | texto | conforme o CST | Percentual, ou valor por unidade no CST 03 |
+| `ipi_cst`, `ipi_enquadramento`, `ipi_aliquota` | texto | não | Só NF-e |
+| `ibscbs_cst`, `ibscbs_cclass_trib` | texto | não | IBS/CBS. Códigos em `GET /v1/cclass-trib?documento=nfce` |
+| `ibscbs_aliquotas` | objeto | não | `{cbs?, ibs_uf?, ibs_mun?}`, para trocar as da tabela |
+| `is_cst`, `is_cclass_trib`, `is_aliquota` | texto | não | Imposto Seletivo |
+| `is_aliquota_especifica` | objeto | não | `{valor, unidade}` |
+| `extras` | objeto | não | `{icms_diferimento?, icms_st_reducao_base?, ibscbs_simples?}` |
+
+### POST /v1/perfis-tributarios/{id}/simular
+
+Mostra os impostos de uma venda, sem emitir.
+
+```http
+POST /v1/perfis-tributarios/1/simular
+
+{ "valor": "100" }
+```
+
+Campos: `valor` (obrigatório), `quantidade`, `uf_destino`, `data`, `ncm`, `origem`, `emitente_id`. Resposta: `cfop`, `icms_codigo`, `item` (cada imposto) e `totais`.
+
+## Produtos
+
+### POST /v1/produtos
+
+```http
+POST /v1/produtos
+
+{
+  "codigo": "10",
+  "gtin": "7891234567895",
+  "descricao": "Refrigerante Lata 350ml",
+  "unidade_id": 1,
+  "preco": "12.50",
+  "ncm": "22021000",
+  "perfil_tributario_id": 1
+}
+```
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `codigo` | texto | sim | Código interno, único |
+| `gtin` | texto | não | Código de barras, com dígito verificador válido |
+| `descricao` | texto | sim | Até 120 caracteres |
+| `unidade_id` | inteiro | sim | |
+| `preco` | texto | sim | Preço de venda |
+| `ncm` | texto | sim | 8 dígitos, vigente. Procure em `GET /v1/ncms?busca=` |
+| `perfil_tributario_id` | inteiro | sim | |
+| `cest` | texto | não | Substituição tributária |
+| `ex_tipi` | texto | não | |
+| `origem` | inteiro | não | `0` (nacional, padrão) a `8` |
+| `imagem_url` | texto | não | |
+
+`GET /v1/produtos/codigo/{codigo}` procura pelo código interno ou pelo código de barras.
+
+## Clientes
+
+### POST /v1/clientes
+
+```http
+POST /v1/clientes
+
+{ "tipo": "juridica", "documento": "58.716.523/0001-19", "nome": "Cliente Empresa LTDA" }
+```
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `tipo` | texto | sim | `fisica`, `juridica` ou `estrangeiro` |
+| `documento` | texto | pessoa jurídica | CPF, CNPJ ou documento do estrangeiro |
+| `nome` | texto | sim | Até 60 caracteres |
+| `indicador_ie` | texto | não | `nao_contribuinte` (padrão), `contribuinte` ou `isento` |
+| `ie` | texto | contribuinte | Inscrição estadual |
+| `fantasia`, `im`, `suframa`, `email`, `telefone` | texto | não | |
+
+`GET /v1/clientes/documento/{documento}` procura por CPF ou CNPJ.
+
+### POST /v1/clientes/{id}/enderecos
+
+Obrigatório para emitir NF-e ao cliente.
+
+```http
+POST /v1/clientes/1/enderecos
+
+{
+  "principal": true,
+  "cep": "87701-000",
+  "logradouro": "Rua D",
+  "numero": "5",
+  "bairro": "Centro",
+  "municipio_codigo": 4118402
+}
+```
+
+Campos: `logradouro`, `numero`, `bairro` e `municipio_codigo` são obrigatórios; `complemento`, `cep`, `principal` e `pais_codigo` (padrão `1058`, Brasil) são opcionais.
+
+Outras rotas: `GET /v1/clientes/{id}/enderecos`, `PATCH` e `DELETE /v1/clientes/{id}/enderecos/{endereco_id}`.
+
+## Serviços (NFS-e)
+
+### POST /v1/servicos
+
+```http
+POST /v1/servicos
+
+{
+  "codigo": "BUFE",
+  "descricao": "Organização de festa e recepção",
+  "codigo_tributacao_nacional": "171101",
+  "preco": "150.00",
+  "iss_aliquota": "3"
+}
+```
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `codigo` | texto | sim | Código interno, único |
+| `descricao` | texto | sim | Até 1000 caracteres; sai na nota |
+| `codigo_tributacao_nacional` | texto | sim | 6 dígitos. Procure em `GET /v1/servicos-nacionais?busca=` |
+| `preco` | texto | sim | |
+| `iss_aliquota` | texto | não | De 0 a 5 |
+| `iss_retido` | booleano | não | `false`. O tomador retém o ISS? |
+| `codigo_tributacao_municipal`, `nbs`, `ibscbs_cst`, `ibscbs_cclass_trib` | texto | não | |
+
+## Tabelas oficiais
+
+Já vêm preenchidas; só consulta.
+
+| Rota | Filtros |
+|---|---|
+| `GET /v1/municipios` | `uf`, `busca` |
+| `GET /v1/ufs`, `GET /v1/paises`, `GET /v1/cfops` | `busca` |
+| `GET /v1/ncms` | `busca`, `data` |
+| `GET /v1/ncms/{codigo}` | |
+| `GET /v1/ibpt/{ncm}` | `uf` (obrigatório), `ex` |
+| `GET /v1/cclass-trib` | `cst`, `documento` (`nfce`, `nfe`, `nfse`), `data`, `busca` |
+| `GET /v1/aliquotas-ibscbs` | `municipio` (obrigatório), `data` |
+| `GET /v1/servicos-nacionais` | `busca` |
+| `GET /v1/webservices` | `orgao`, `modelo`, `ambiente` |
+| `GET /v1/tabelas` | Versão de cada tabela |
+
+Atualizar: `POST /v1/tabelas/{tabela}/importar` (`multipart`, campo `arquivo`), útil para o IBPT, que muda a cada poucos meses. `POST /v1/tabelas/atualizar` recebe um banco de referência inteiro.
+
+---
+
+# Vendas e cupom
+
+Há dois jeitos de vender. Os dois chegam na mesma nota.
+
+| Jeito | Quando usar | Chamadas |
+|---|---|---|
+| De uma vez | O PDV só avisa no fim | `POST /v1/vendas` com `"finalizar": true` |
+| Aos poucos | Comanda ou mesa aberta | `POST /v1/vendas`, depois itens e pagamentos, depois `/finalizar` |
+
+Quem tem o próprio cadastro de produtos e não quer registrar a venda aqui usa a emissão avulsa.
+
+## De uma vez
+
+### POST /v1/vendas
+
+```http
+POST /v1/vendas
+Idempotency-Key: comanda-123-1
+
+{
+  "caixa_id": 1,
+  "referencia_externa": "COMANDA-123",
+  "consumidor": { "documento": "529.982.247-25" },
+  "itens": [
+    { "produto_id": 1, "quantidade": "2" },
+    { "produto_codigo": "20", "quantidade": "0.350" }
+  ],
+  "pagamentos": [
+    { "forma_pagamento_id": 1, "valor": "20.00" },
+    { "forma_pagamento_id": 2, "valor": "30.00", "cartao": { "bandeira": "visa", "autorizacao": "123456" } }
+  ],
+  "finalizar": true,
+  "emitir": "nfce"
+}
+```
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `caixa_id` | inteiro | sim | |
+| `itens` | lista | para finalizar | Ver abaixo |
+| `pagamentos` | lista | para finalizar | A soma precisa cobrir o total. O excesso vira troco |
+| `finalizar` | booleano | não | `false`. Fecha a venda e emite nesta chamada |
+| `emitir` | texto | não | `nfce` (padrão), `nfe` ou `nenhum` |
+| `cupom` | texto | não | `linhas` (padrão), `dados` ou `nenhum` |
+| `colunas`, `colunas_condensado` | inteiro | não | Largura do cupom, no lugar da do caixa |
+| `referencia_externa` | texto | não | Número da comanda ou do pedido. Repetir devolve a nota já emitida |
+| `consumidor` | objeto | não | `{documento?, nome?, email?}`: CPF na nota, sem cadastro |
+| `cliente_id` | inteiro | não | Cliente cadastrado. Obrigatório na NF-e, se não houver `destinatario` |
+| `desconto`, `acrescimo` | texto | não | Da venda inteira, rateados nos itens |
+| `observacao` | texto | não | |
+| `destinatario`, `endereco_id` | | não | Só com `"emitir": "nfe"`, ver NF-e |
+
+Cada item:
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `produto_id` ou `produto_codigo` | inteiro ou texto | um dos dois | `produto_codigo` aceita o código interno ou o de barras |
+| `quantidade` | texto | não | `"1"` |
+| `preco_unitario` | texto | não | O do cadastro |
+| `desconto`, `acrescimo` | texto | não | Em reais |
+| `observacao` | texto | não | |
+
+Cada pagamento: `forma_pagamento_id` e `valor`, obrigatórios, e `cartao` (`{bandeira?, autorizacao?, credenciadora_cnpj?}`), para cartão e PIX.
+
+Resposta `201`, com `nota`, `venda` e `cupom`:
+
+```json
+{
+  "nota": {
+    "id": 1, "venda_id": 1, "caixa_id": 1, "emitente_id": 1,
+    "modelo": "nfce", "ambiente": "homologacao", "serie": 1, "numero": 1,
+    "chave": "41261206157250000116650010000000011830847068",
+    "situacao": "autorizada", "tipo_emissao": "normal",
+    "cstat": 100, "motivo": "Autorizado o uso da NF-e", "protocolo": "141260000000001",
+    "data_emissao": "2026-12-09T10:00:00-03:00", "data_autorizacao": "2026-12-09T10:00:01-03:00",
+    "valor_total": "45.97", "valor_tributos": "0",
+    "qrcode": "http://www.fazenda.pr.gov.br/nfce/qrcode?p=4126…",
+    "url_consulta": "http://www.fazenda.pr.gov.br/nfce/consulta"
+  },
+  "venda": {
+    "id": 1, "estado": "finalizada", "referencia_externa": "COMANDA-123",
+    "subtotal": "45.97", "desconto": "0", "acrescimo": "0", "total": "45.97", "pago": "50", "troco": "4.03"
+  },
+  "cupom": { "versao": "1", "colunas": 48, "colunas_condensado": 64, "vias": [] }
+}
+```
+
+Em contingência a resposta também é `201`, com `"situacao": "contingencia"` e mais este campo:
+
+```json
+{
+  "contingencia": {
+    "desde": "2026-12-09T10:00:00-03:00",
+    "motivo": "Falha de comunicação com a SEFAZ: sem conexão",
+    "prazo_ate": "2026-12-10T10:00:00-03:00"
+  }
+}
+```
+
+Com `"emitir": "nenhum"`, a resposta é `200` e traz só a `venda`.
+
+Se os dados estiverem errados (`400`), nada fica gravado: nem a venda, nem o número.
+
+## Aos poucos
+
+| Rota | Corpo | O que faz |
+|---|---|---|
+| `POST /v1/vendas` | `{caixa_id}` | Abre a venda (`estado: "aberta"`) |
+| `POST /v1/vendas/{id}/itens` | Um item | Acrescenta |
+| `PATCH /v1/vendas/{id}/itens/{item_id}` | `{quantidade?, preco_unitario?, desconto?, acrescimo?, observacao?}` | Altera |
+| `DELETE /v1/vendas/{id}/itens/{item_id}` | | Cancela o item |
+| `POST /v1/vendas/{id}/pagamentos` | Um pagamento | Acrescenta |
+| `DELETE /v1/vendas/{id}/pagamentos/{pagamento_id}` | | Estorna |
+| `PATCH /v1/vendas/{id}` | `{cliente_id?, consumidor?, observacao?, desconto?, acrescimo?}` | Altera a venda |
+| `GET /v1/vendas/{id}/comprovante` | | Conferência, **sem valor fiscal**, em linhas (`?formato=pdf` para PDF) |
+| `POST /v1/vendas/{id}/finalizar` | `{emitir?, cupom?, colunas?, destinatario?, endereco_id?}` | Fecha e emite. Responde como a venda de uma vez |
+
+Só a venda `aberta` aceita mudanças. Uma venda fechada com `"emitir": "nenhum"` pode ganhar a nota depois, com `/finalizar`.
+
+## Consultar e cancelar
+
+| Rota | O que faz |
+|---|---|
+| `GET /v1/vendas` | Filtros: `estado` (`aberta`, `finalizada`, `cancelada`), `caixa_id`, `de`, `ate`, `referencia_externa` |
+| `GET /v1/vendas/{id}` | Com itens, pagamentos e notas |
+| `POST /v1/vendas/{id}/cancelar` | `{"motivo": "…"}`. Cancela a venda e a nota. Com nota, o motivo tem de 15 a 255 caracteres e vai para a SEFAZ |
+
+O cancelamento responde `200`; `202` se a nota ainda precisa ser transmitida antes; `422` se a SEFAZ recusar (a venda fica como estava).
+
+## O cupom
+
+Por padrão, a emissão devolve o cupom em **linhas prontas**. O PDV percorre `cupom.vias[].linhas[]` e manda cada uma para a impressora:
+
+```json
+{
+  "versao": "1", "colunas": 48, "colunas_condensado": 64,
+  "vias": [{
+    "via": "consumidor",
+    "linhas": [
+      { "tipo": "texto", "texto": "Restaurante de Teste LTDA", "alinhamento": "centro", "estilo": ["negrito"] },
+      { "tipo": "separador", "caractere": "-" },
+      { "tipo": "texto", "texto": "Total R$                                   25,00", "alinhamento": "esquerda" },
+      { "tipo": "qrcode", "conteudo": "http://www.fazenda.pr.gov.br/nfce/qrcode?p=…", "alinhamento": "centro", "correcao": "M" },
+      { "tipo": "corte" }
+    ]
+  }]
+}
+```
+
+| `tipo` | O que fazer |
+|---|---|
+| `texto` | Imprimir `texto`, que já vem na largura certa. `alinhamento`: `esquerda`, `centro` ou `direita`. `estilo` (opcional): `negrito`, `italico`, `sublinhado`, `condensado`, `largura_dupla`, `altura_dupla`. Ignore `partes`, que repete o conteúdo separado |
+| `separador` | Repetir `caractere` na largura toda |
+| `qrcode` | Imprimir o QR Code de `conteudo` |
+| `codigo_barras` | Imprimir o código de barras de `conteudo` |
+| `branco` | Pular uma linha |
+| `corte` | Cortar o papel |
+
+Em contingência podem vir duas vias: imprima as duas.
+
+**Reimprimir:** `GET /v1/notas/{id}/cupom`. `?formato=linhas` (padrão), `dados` (o conteúdo sem leiaute) ou `pdf` (80 mm, para e-mail).
+
+---
+
+# Notas fiscais
+
+Emitir sem registrar venda, consultar, corrigir e cancelar. As notas feitas pelas vendas também aparecem aqui.
+
+## NFC-e avulsa
+
+### POST /v1/nfce
+
+Para o PDV que tem o próprio cadastro de produtos.
+
+```http
+POST /v1/nfce
+Idempotency-Key: pedido-778
+
+{
+  "caixa_id": 1,
+  "itens": [
+    {
+      "codigo": "55",
+      "descricao": "Refrigerante 2 litros",
+      "ncm": "22021000",
+      "unidade": "UN",
+      "perfil_tributario_id": 1,
+      "quantidade": "1",
+      "preco_unitario": "14.00"
+    }
+  ],
+  "pagamentos": [{ "codigo_sefaz": "17", "valor": "14.00" }]
+}
+```
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `caixa_id` | inteiro | não | Define a série e a largura do cupom |
+| `emitente_id` | inteiro | não | O do caixa, ou o único ativo |
+| `serie` | inteiro | não | A do caixa, ou a primeira ativa |
+| `itens` | lista | sim | Ver abaixo |
+| `pagamentos` | lista | sim | `valor` e `forma_pagamento_id` **ou** `codigo_sefaz`; opcionais: `descricao` (obrigatória no código `99`) e `cartao` |
+| `consumidor` | objeto | não | `{documento?, nome?, email?}` |
+| `cliente_id` | inteiro | não | |
+| `desconto`, `acrescimo` | texto | não | Da nota inteira |
+| `presenca` | texto | não | `presencial` (padrão), `entrega`, `internet`, `teleatendimento`, `fora_estabelecimento` ou `outros` |
+| `informacoes` | texto | não | Informações complementares |
+| `cupom`, `colunas`, `colunas_condensado` | | não | Como na venda |
+
+Cada item é um produto cadastrado (`produto_id` ou `produto_codigo`) **ou** os dados dele:
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `codigo`, `descricao`, `ncm`, `unidade` | texto | sem produto cadastrado | |
+| `perfil_tributario_id` | inteiro | sem produto cadastrado | Ou `tributacao`, com os impostos explícitos |
+| `preco_unitario` | texto | sem produto cadastrado | |
+| `quantidade` | texto | não | `"1"` |
+| `cfop` | inteiro | não | O do perfil |
+| `gtin`, `cest`, `informacoes` | texto | não | |
+| `origem` | inteiro | não | `0` |
+| `desconto`, `acrescimo` | texto | não | |
+
+Resposta: `nota` e `cupom`, como na venda.
+
+## NF-e
+
+### POST /v1/nfe
+
+Venda para empresa, devolução e outras operações. O destinatário é um cliente cadastrado com endereço, ou vem no pedido.
+
+```http
+POST /v1/nfe
+Idempotency-Key: pedido-779
+
+{
+  "cliente_id": 1,
+  "itens": [{ "produto_id": 1, "quantidade": "2" }],
+  "pagamentos": [{ "forma_pagamento_id": 3, "valor": "25.00" }]
+}
+```
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `cliente_id` ou `destinatario` | inteiro ou objeto | um dos dois | `destinatario`: `{documento, nome, indicador_ie?, ie?, im?, suframa?, email?, telefone?, endereco}`; `endereco` como no cliente |
+| `endereco_id` | inteiro | não | Endereço do cliente. O principal |
+| `itens` | lista | sim | Como na NFC-e |
+| `pagamentos` | lista | não | Sem nenhum: "sem pagamento" |
+| `natureza` | texto | não | `VENDA` |
+| `operacao` | texto | não | `saida` (padrão) ou `entrada` |
+| `finalidade` | texto | não | `normal` (padrão), `devolucao`, `complementar` ou `ajuste` |
+| `referencias` | lista | devolução | Chaves das notas originais |
+| `consumidor_final` | booleano | não | `true` se o destinatário não é contribuinte do ICMS |
+| `desconto`, `acrescimo`, `frete`, `seguro` | texto | não | Rateados nos itens |
+| `presenca`, `informacoes`, `serie`, `caixa_id`, `emitente_id` | | não | Como na NFC-e |
+| `informacoes_fisco` | texto | não | |
+| `data_saida` | texto | não | |
+| `transporte`, `cobranca`, `retirada`, `entrega`, `intermediador` | objeto | não | |
+
+Resposta `201`: `nota`. O PDF sai em `GET /v1/notas/{id}/danfe`.
+
+**Devolução:** `"finalidade": "devolucao"`, a chave original em `referencias` e, em cada item, o `cfop` e a tributação da devolução.
+
+## NFS-e
+
+### POST /v1/nfse
+
+Nota de serviço do Padrão Nacional. A série é criada com `"modelo": "nfse"`.
+
+```http
+POST /v1/nfse
+Idempotency-Key: pedido-780
+
+{
+  "servico_id": 1,
+  "valor": "150.00",
+  "tomador": { "documento": "529.982.247-25", "nome": "Fulano de Tal" }
+}
+```
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `servico_id` | inteiro | sim | Serviço cadastrado |
+| `cliente_id` ou `tomador` | inteiro ou objeto | não | `tomador`: `{documento, nome, im?, email?, telefone?, endereco?}`. O `endereco` precisa de `cep` |
+| `valor`, `descricao`, `iss_aliquota`, `iss_retido` | | não | Os do serviço |
+| `competencia` | texto | não | Hoje (`2026-12-09`) |
+| `municipio_prestacao` | inteiro | não | O do emitente |
+| `desconto_incondicionado`, `desconto_condicionado` | texto | não | |
+| `tributacao_iss` | inteiro | não | `1`, tributável |
+| `regime_especial` | inteiro | não | `0`, nenhum |
+| `substituicao` | objeto | não | `{chave, motivo, descricao?}` da nota que esta substitui |
+| `informacoes`, `serie`, `emitente_id` | | não | |
+
+Resposta `201`: `nota`. A chave tem 50 dígitos, e o número da NFS-e vem em `motivo`. Ainda não há PDF nem contingência para a NFS-e.
+
+## Consultar
+
+| Rota | O que devolve |
+|---|---|
+| `GET /v1/notas` | Lista. Filtros: `modelo`, `situacao`, `serie`, `numero`, `venda_id`, `emitente_id`, `documento`, `de`, `ate` |
+| `GET /v1/notas/{id}` | A nota |
+| `GET /v1/notas/chave/{chave}` | A nota da chave |
+| `GET /v1/notas/pendentes` | O que falta resolver: `contingencia`, `incertas`, `em_andamento`, `rejeitadas` |
+| `GET /v1/notas/{id}/xml` | XML. `?tipo=autorizado` (padrão), `assinado` ou `retorno` |
+| `GET /v1/notas/{id}/cupom` | Cupom da NFC-e. `?formato=linhas`, `dados` ou `pdf` |
+| `GET /v1/notas/{id}/danfe` | PDF A4 da NF-e |
+| `GET /v1/notas/{id}/historico` | Mudanças de situação |
+| `GET /v1/notas/{id}/eventos` | Cancelamento e cartas de correção |
+| `GET /v1/notas/{id}/payload` | Os dados usados na nota. É a base das `correcoes` |
+| `POST /v1/notas/{id}/consultar` | Pergunta à SEFAZ e acerta a situação → `{nota, sefaz: {situacao, cstat, motivo}}` |
+
+## Corrigir uma nota rejeitada
+
+### POST /v1/notas/{id}/reemitir
+
+Reenvia com o mesmo número. Duas formas:
+
+```json
+{ "remontar": true }
+```
+
+Refaz a nota a partir da venda, com o cadastro de hoje. É o caminho quando o erro estava no produto ou no cliente: corrija o cadastro e remonte.
+
+```json
+{ "correcoes": { "destinatario": { "nome": "Nome Certo LTDA" } } }
+```
+
+Muda só os campos informados, sobre o `GET /v1/notas/{id}/payload`.
+
+Responde como a emissão.
+
+### POST /v1/notas/{id}/descartar
+
+Abandona a nota que nunca foi autorizada, libera a venda para outra e inutiliza o número.
+
+### POST /v1/notas/{id}/transmitir
+
+Tenta transmitir agora uma nota `assinada` ou em `contingencia`.
+
+## Cancelar
+
+### POST /v1/notas/{id}/cancelar
+
+```http
+POST /v1/notas/1/cancelar
+
+{ "justificativa": "Cliente desistiu da compra" }
+```
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `justificativa` | texto | sim | De 15 a 255 caracteres |
+| `codigo` | inteiro | não | Só NFS-e: `1` erro na emissão, `2` serviço não prestado, `9` outros (padrão) |
+
+Resposta `200`:
+
+```json
+{
+  "nota": { "id": 1, "situacao": "cancelada" },
+  "evento": { "id": 1, "tipo": "110111", "situacao": "registrado", "protocolo": "141260000000002" }
+}
+```
+
+| Status | Motivo |
+|---|---|
+| `202` | A nota ainda não foi transmitida: será transmitida e cancelada em seguida |
+| `409` | Fora do prazo (padrão: 30 minutos na NFC-e, 24 horas na NF-e) ou situação que não permite |
+| `422` | A SEFAZ recusou |
+| `503` | A SEFAZ não respondeu. Pode repetir |
+
+Fora do prazo, o caminho é emitir uma NF-e de devolução.
+
+### POST /v1/notas/{id}/cancelar-substituicao
+
+NFC-e trocada por outra já autorizada: `{"chave_substituta": "…", "justificativa": "…"}`. A API faz isso sozinha quando emite em contingência; raramente é preciso chamar.
+
+## Carta de correção
+
+### POST /v1/notas/{id}/carta-correcao
+
+Só NF-e: `{"texto": "…"}`, de 15 a 1000 caracteres. Não corrige valores, impostos nem destinatário. Até 20 por nota.
+
+## Inutilizar números
+
+### POST /v1/inutilizacoes
+
+Para números pulados. Os das notas descartadas são inutilizados sozinhos.
+
+```http
+POST /v1/inutilizacoes
+
+{
+  "modelo": "nfce",
+  "serie": 1,
+  "numero_inicial": 50,
+  "numero_final": 52,
+  "justificativa": "Numeração pulada por engano"
+}
+```
+
+Todos obrigatórios; `emitente_id`, opcional. Resposta `201` homologada, `202` sem resposta (a API tenta de novo) ou `422` recusada. `409` se algum número tem nota válida.
+
+Consultas: `GET /v1/inutilizacoes`, `GET /v1/inutilizacoes/{id}`, `GET /v1/inutilizacoes/{id}/xml`.
+
+## Eventos
+
+`GET /v1/eventos` (filtros `tipo`, `situacao`, `de`, `ate`), `GET /v1/eventos/{id}` e `GET /v1/eventos/{id}/xml`. Tipos: `110111` cancelamento, `110112` cancelamento por substituição, `110110` carta de correção, `101101` cancelamento de NFS-e.
+
+---
+
+# SEFAZ fora do ar e avisos
+
+## O que a API faz sozinha
+
+O PDV não precisa tratar a queda da internet ou da SEFAZ. Numa NFC-e:
+
+1. A SEFAZ não respondeu em 5 segundos: a API emite **off-line**, e o cupom sai como "emitida em contingência". A resposta é `201`.
+2. A cada 30 segundos, ela tenta transmitir as pendentes.
+3. Com a SEFAZ de volta, a nota passa a `autorizada`.
+
+Se a conexão caiu no meio do envio, não dá para saber se a SEFAZ recebeu. A API emite outra nota off-line para o cliente, consulta a primeira e a cancela ou inutiliza.
+
+Na NF-e, com a SEFAZ do estado parada, a emissão passa para a SEFAZ Virtual de Contingência. A NFS-e não tem contingência: responde `202` e é enviada depois.
+
+**O prazo para transmitir é de 24 horas.** Perto do fim, a API cria um alerta crítico.
+
+## O que o PDV deve acompanhar
+
+| Quando | Chame |
+|---|---|
+| Ao abrir o caixa | `GET /v1/notas/pendentes` e `GET /v1/alertas` |
+| O tempo todo | `GET /v1/notificacoes` (opcional) |
+
+## GET /v1/notificacoes
+
+Avisos na hora, por *Server-Sent Events*: uma conexão que fica aberta.
+
+| Evento | Dados |
+|---|---|
+| `nota.autorizada`, `nota.rejeitada`, `nota.contingencia`, `nota.cancelada`… | A nota |
+| `contingencia.aberta`, `contingencia.encerrada` | A contingência |
+| `alerta.criado` | O alerta |
+| `perdidas` | `{"quantidade": 3}`: a conexão ficou lenta e perdeu avisos |
+
+O `EventSource` do navegador não envia o token. Use `fetch` e leia a resposta aos poucos:
+
+```js
+const resposta = await fetch("http://127.0.0.1:8750/v1/notificacoes", {
+  headers: { Authorization: `Bearer ${token}` },
+});
+const leitor = resposta.body.pipeThrough(new TextDecoderStream()).getReader();
+let resto = "";
+for (;;) {
+  const { value, done } = await leitor.read();
+  if (done) break;
+  const blocos = (resto + value).split("\n\n");
+  resto = blocos.pop();
+  for (const bloco of blocos) {
+    const evento = /^event: ?(.*)$/m.exec(bloco)?.[1];
+    const dados = /^data: ?(.*)$/m.exec(bloco)?.[1];
+    if (evento) console.log(evento, JSON.parse(dados));
+  }
+}
+```
+
+Quem não está conectado na hora perde o aviso. Ao reconectar, consulte as pendentes e os alertas.
+
+## Alertas
+
+`GET /v1/alertas` lista os abertos. Filtros: `severidade` (`info`, `aviso`, `critico`), `tipo`, `resolvidos=true`. `POST /v1/alertas/{id}/resolver` fecha.
+
+| Tipo | Significa |
+|---|---|
+| `prazo_contingencia` | O prazo para transmitir está acabando |
+| `rejeicao_contingencia` | Uma nota off-line, já entregue ao cliente, foi recusada. Corrija com `/reemitir` |
+| `nota_incerta` | A API não conseguiu descobrir se a SEFAZ recebeu a nota |
+| `numero_duplicado` | Outra nota já usou este número |
+| `cancelamento_recusado`, `substituicao_recusada`, `inutilizacao_recusada` | A SEFAZ recusou |
+| `falha_xsd`, `protocolo_divergente`, `xml_danificado` | Erro interno: avise o suporte |
+| `tarefa_falhou` | Uma tarefa esgotou as tentativas |
+| `certificado_vencendo` | O certificado vence em até 30 dias |
+| `lacuna_numeracao` | Há números sem nota |
+| `ncm_invalido` | Um produto usa NCM que deixou de valer |
+
+## Contingência manual
+
+| Rota | O que faz |
+|---|---|
+| `POST /v1/contingencias` | Entra: `{"modelo": "nfce", "motivo": "SEFAZ instável desde as 10h"}`. Motivo de 15 a 256 caracteres. `emitente_id` e `tipo` (`offline`, `svc_an`, `svc_rs`) são opcionais. `409` se já há uma aberta |
+| `POST /v1/contingencias/{id}/encerrar` | Sai. A manual só termina assim; a automática sai sozinha |
+| `GET /v1/contingencias` | Histórico. `?abertas=true` |
+| `GET /v1/sefaz/status` | Último status conhecido |
+| `POST /v1/sefaz/status/consultar` | `{"modelo": "nfce"}`: pergunta agora. No máximo a cada 30 segundos (`429` antes disso) |
+| `POST /v1/sincronizar` | Transmite as pendentes agora → `202` |
+
+## Tarefas em segundo plano
+
+`GET /v1/tarefas` (filtros `estado`, `tipo`, `nota_id`), `GET /v1/tarefas/{id}`, `POST /v1/tarefas/{id}/reexecutar` e `POST /v1/tarefas/{id}/cancelar`. Estados: `pendente`, `executando`, `concluida`, `falhou`, `cancelada`.
+
+---
+
+# Relatórios, contador e backup
+
+Todos os relatórios pedem `de` e `ate`; `emitente_id` é opcional.
+
+| Rota | O que devolve |
+|---|---|
+| `GET /v1/exportacoes/xml` | **ZIP para o contador**: XMLs autorizados, eventos e inutilizações, em pastas por CNPJ. Filtro `modelo`. O `leia-me.txt` conta as notas e lista as que ainda não foram autorizadas |
+| `GET /v1/relatorios/resumo` | Quantidade e valor por modelo e situação, e as contingências do período |
+| `GET /v1/relatorios/faturamento` | Vendas autorizadas ou em contingência. `agrupar`: `dia`, `mes`, `forma_pagamento`, `produto` ou `caixa` |
+| `GET /v1/relatorios/tributos` | Base e valor de cada imposto. `agrupar`: `cfop`, `icms`, `pis_cofins` ou `cclass_trib` |
+
+```http
+GET /v1/relatorios/faturamento?de=2026-12-01&ate=2026-12-31&agrupar=forma_pagamento
+```
+
+Resposta `200`:
+
+```json
+{
+  "agrupar": "forma_pagamento",
+  "grupos": [{ "grupo": "01", "descricao": "Dinheiro", "notas": 1, "valor": "12.5" }],
+  "total": "12.5"
+}
+```
+
+O valor em dinheiro já vem sem o troco. Venda fechada sem nota não entra.
+
+## Backup
+
+O backup roda sozinho todo dia às 3h, ou assim que o computador ligar. Ficam os 7 últimos.
+
+| Rota | O que faz |
+|---|---|
+| `POST /v1/backups` | Faz um agora → `201` `{nome, bytes, criado_em}` |
+| `GET /v1/backups` | Lista |
+| `GET /v1/backups/{nome}` | Baixa o arquivo |
+
+Guarde também a `DFE_CHAVE_MESTRA` do `.env`, em lugar seguro: sem ela, o certificado e o CSC do backup não abrem e precisam ser enviados de novo.
+
+---
+
+# Erros
+
+Todo erro vem em `application/problem+json`:
+
+```json
+{
+  "type": "https://dfe-api.local/erros/validacao",
+  "title": "Dados inválidos",
+  "status": 400,
+  "detail": "3 campos com problema",
+  "erros": [
+    { "campo": "preco", "mensagem": "não pode ser negativo" },
+    { "campo": "ncm", "mensagem": "NCM inválido (\"1\"): 8 ou 2 dígitos" },
+    { "campo": "unidade_id", "mensagem": "9 não existe" }
+  ]
+}
+```
+
+Mostre `detail` a quem usa o PDV. Num `400`, mostre também `erros`: `campo` é o caminho no JSON enviado (`itens[0].ncm`).
+
+Quando a SEFAZ recusa (`422`), vêm também a nota e o código dela:
+
+```json
+{
+  "type": "https://dfe-api.local/erros/rejeicao-sefaz",
+  "title": "Rejeição da SEFAZ",
+  "status": 422,
+  "detail": "Informado NCM inexistente",
+  "cstat": 778,
+  "motivo": "Informado NCM inexistente",
+  "nota_id": 2
+}
+```
+
+| Status | Final do `type` | Motivo | O que fazer |
+|---|---|---|---|
+| `400` | `validacao` | Dados errados ou incompletos | Corrigir os campos de `erros` e repetir |
+| `401` | `nao-autorizado` | Token ausente ou errado | Conferir o `DFE_TOKEN` |
+| `403` | `host-nao-permitido` | Endereço fora de `DFE_HOSTS_PERMITIDOS` | Chamar por `127.0.0.1` ou `localhost`, ou liberar no `.env` |
+| `404` | `nao-encontrado` | Registro ou rota inexistente | |
+| `408` | — | Passou de 120 segundos | A emissão continua. Repetir com a mesma `Idempotency-Key` |
+| `409` | `conflito` | A situação não permite, ou já existe | Ler `detail` |
+| `409` | `em-andamento` | Outro pedido igual está rodando | Esperar o `Retry-After` e repetir |
+| `413` | `corpo-grande` | Pedido grande demais | |
+| `422` | `rejeicao-sefaz` | A SEFAZ recusou | `POST /v1/notas/{nota_id}/reemitir` ou `/descartar` |
+| `422` | `validacao-xsd` | O XML saiu fora do padrão | Avisar o suporte |
+| `429` | `cedo-demais` | Status da SEFAZ consultado há pouco | Esperar o `Retry-After` |
+| `500` | `interno` | Falha da API | Ver o log em `storage/logs` |
+| `503` | `indisponivel` | Sem emitente, sem certificado válido, ou SEFAZ sem resposta num cancelamento | Ler `detail` |
+
+## Dúvidas comuns
+
+| Mensagem | Causa |
+|---|---|
+| `expected a string` num valor | O valor foi enviado como número. Use texto: `"12.50"` |
+| `unknown field` | Nome de campo errado. Todo campo desconhecido é recusado |
+| `a soma dos pagamentos (…) é menor que o total (…)` | Falta pagamento |
+| `o NCM … não existe` | O NCM não está na tabela vigente. Procure em `GET /v1/ncms?busca=` |
+| `nenhum emitente cadastrado` | Falta configurar a loja |
+| `Idempotency-Key já usada com outro pedido` | A mesma chave foi enviada com outro corpo. Use uma chave por pedido |
