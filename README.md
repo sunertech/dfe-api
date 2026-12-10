@@ -1,50 +1,100 @@
 # DFe-API
 
-Servidor fiscal local em Rust: expõe a [DFe-Lib](../DFe-Lib) ao PDV por HTTP autenticado, guarda cadastros, vendas, notas e XMLs em SQLite e opera independente da nuvem.
+Emita **NFC-e, NF-e e NFS-e** do seu PDV com uma chamada HTTP, de qualquer linguagem. A DFe-API roda no Windows, na máquina da loja: calcula os impostos, numera, transmite e continua emitindo NFC-e sem internet.
 
-Documentação em [`docs/`](docs/): [plano](docs/plano.md), [banco](docs/banco.md), [endpoints](docs/endpoints.md), [armazenamento](docs/storage.md) e [decisões em aberto](docs/decisoes-em-aberto.md).
+> **Versão de teste.** Ainda não foi homologada com a SEFAZ. Não use em produção.
 
-## Uso
+## Instalar
 
-```sh
-dfe-api gerar-token        # valor para DFE_TOKEN
-dfe-api gerar-chave        # valor para DFE_CHAVE_MESTRA
-dfe-api servir             # sobe a API (na 1ª vez copia o banco inicial para DFE_BANCO)
-dfe-api migrar             # aplica migrações pendentes e sai
-dfe-api importar ibpt TabelaIBPTaxSP26.2.D.csv   # importa uma tabela de referência
-dfe-api atualizar-referencia banco-inicial.db    # troca as tabelas com versão diferente
-dfe-api conferir-banco banco.db   # diz se o banco serve para este executável
-dfe-api instalar-servico   # instala e inicia o serviço do Windows (como administrador)
-dfe-api desinstalar-servico   # para e remove o serviço, sem apagar os dados
+1. Baixe o `dfe-api-windows-x64.zip` em [Releases](https://github.com/sunertech/dfe-api/releases) e extraia em `C:\Program Files\dfe-api`.
+2. Abra o **PowerShell como administrador** e rode:
+
+```powershell
+cd "C:\Program Files\dfe-api"
+"DFE_TOKEN=$(.\dfe-api gerar-token)", "DFE_CHAVE_MESTRA=$(.\dfe-api gerar-chave)" | Set-Content .env -Encoding ascii
+.\dfe-api instalar-servico
 ```
 
-Copie `.env.example` para `.env` **no diretório do executável** e preencha `DFE_TOKEN` e `DFE_CHAVE_MESTRA`. Variáveis já definidas no ambiente do processo têm precedência sobre o `.env`.
+Pronto: a API está em `http://127.0.0.1:8750` e inicia junto com o Windows. O token que o PDV vai usar está no arquivo `.env`:
 
-A distribuição leva o executável e o `banco-inicial.db` lado a lado. O banco inicial é gerado a partir de [`dados/`](dados/ORIGEM.md), sem precisar do `.env`:
-
-```sh
-dfe-api preparar-banco --dados dados --saida banco-inicial.db
+```powershell
+Get-Content .env
 ```
 
-## Serviço do Windows
+Guarde uma cópia desse arquivo em lugar seguro: sem a chave, o certificado do backup não abre.
 
-1. Coloque `dfe-api.exe`, `banco-inicial.db` e o `.env` preenchido em `C:\Program Files\dfe-api`.
-2. Num terminal de administrador, rode `dfe-api instalar-servico`.
+## Emitir a primeira nota
 
-O serviço inicia com a máquina e reinicia sozinho se falhar. A instalação deixa o `.env` e o `storage/` acessíveis só ao serviço e aos administradores, então os outros comandos (`migrar`, `importar`…) passam a precisar de um terminal de administrador.
+1. [Configure a loja](docs/api/configuracao.md): emitente, certificado, CSC, série, caixa e produtos. Faça isso uma vez só.
+2. Venda:
 
-Para atualizar a versão: `sc stop dfe-api`, troque o `dfe-api.exe` e `sc start dfe-api`. As migrações novas são aplicadas na subida.
+```powershell
+$token = 'cole aqui o DFE_TOKEN'
+$venda = '{"caixa_id":1,"itens":[{"produto_id":1,"quantidade":"2"}],"pagamentos":[{"forma_pagamento_id":1,"valor":"30.00"}],"finalizar":true}'
+Invoke-RestMethod http://127.0.0.1:8750/v1/vendas -Method Post -Body $venda -ContentType application/json -Headers @{
+    Authorization     = "Bearer $token"
+    'Idempotency-Key' = [guid]::NewGuid()
+}
+```
+
+A resposta traz a nota autorizada e o cupom em linhas, pronto para a impressora.
+
+## Integrar com ajuda de IA
+
+A documentação inteira cabe num arquivo. Cole isto no seu assistente:
+
+> Leia https://raw.githubusercontent.com/sunertech/dfe-api/main/llms-full.txt e integre o meu PDV à DFe-API.
+
+## Documentação
+
+| Assunto | Página |
+|---|---|
+| Regras gerais e exemplos em PowerShell, JavaScript e PHP | [Começo rápido](docs/api/inicio.md) |
+| Emitente, certificado, séries e caixas | [Configurar a loja](docs/api/configuracao.md) |
+| Produtos, impostos e clientes | [Cadastros](docs/api/cadastros.md) |
+| Vender e imprimir o cupom | [Vendas e cupom](docs/api/vendas.md) |
+| NFC-e, NF-e, NFS-e, cancelamento e correção | [Notas fiscais](docs/api/notas.md) |
+| Quando a SEFAZ cai | [SEFAZ fora do ar e avisos](docs/api/contingencia.md) |
+| Contador, relatórios e backup | [Relatórios](docs/api/relatorios.md) |
+| Códigos de erro | [Erros](docs/api/erros.md) |
+
+## Atualizar e remover
+
+Num PowerShell de administrador, na pasta da instalação:
+
+```powershell
+sc.exe stop dfe-api            # depois troque o dfe-api.exe e o banco-inicial.db pelos da versão nova
+.\dfe-api instalar-servico     # confere o banco e inicia de novo
+```
+
+```powershell
+.\dfe-api desinstalar-servico  # remove o serviço; o .env e os dados ficam na pasta
+```
+
+Enquanto for versão de teste, uma atualização pode não aceitar o banco da anterior. Nesse caso a instalação avisa, sem mexer nele.
 
 ## Desenvolvimento
 
+A API usa a [DFe-Lib](https://github.com/sunertech/dfe-lib), que fica numa pasta ao lado:
+
 ```sh
-cargo fmt
-cargo clippy --all-targets -- -D warnings
+git clone https://github.com/sunertech/dfe-lib DFe-Lib
+git clone https://github.com/sunertech/dfe-api DFe-API
+vcpkg install "libxml2[core]:x64-windows-static-md"
+cd DFe-API
 cargo test
+powershell -ExecutionPolicy Bypass -File scripts/gerar-release.ps1   # executável e banco inicial em target/
 ```
 
-O script abaixo gera o executável release e deixa em dia as cópias do banco em `target/`:
+Arquitetura e decisões: [plano](docs/plano.md), [banco](docs/banco.md) e [comparativo](docs/comparativo.md) com sped-nfe, ACBr e dfe.
+
+Para publicar uma versão, crie uma tag: o GitHub testa, compila e publica o `.zip`.
 
 ```sh
-powershell -ExecutionPolicy Bypass -File scripts/gerar-release.ps1
+git tag v0.1.0-beta.1
+git push origin v0.1.0-beta.1
 ```
+
+## Licença
+
+[MIT](LICENSE)

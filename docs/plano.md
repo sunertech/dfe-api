@@ -451,6 +451,7 @@ Desligamento gracioso: termina a tarefa em andamento e grava o estado antes de s
 | F8 | ✅ | NF-e 55 (SVC, CC-e, DANFE PDF) | E7 | Venda a CNPJ e devolução autorizadas |
 | F9 | ✅ | NFS-e Nacional | E8 | Emissão, reconciliação, substituição e cancelamento com a Sefin simulada; DPS autorizada na produção restrita (pendente, ver abaixo) |
 | F10 | ✅ | Instalação como serviço do Windows (`instalar-servico`) | — | Inicia com a máquina; reinicia sozinho após falha; ACL de `.env` e `storage/` |
+| F11 | ✅ | Documentação da API ([`docs/api/`](api/inicio.md)), versão para LLMs (`llms.txt` e `llms-full.txt`), README e release no GitHub | — | Os exemplos rodam; uma tag `v*` publica o `.zip` |
 
 Fora do v1 (endpoint já desenhado): envio da nota por e-mail.
 
