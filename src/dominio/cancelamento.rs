@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::eventos::{self, VERSAO_APLICATIVO};
-use super::reemissao;
+use super::{nfse, reemissao};
 use crate::db::repositorio::eventos::{EventoFiscal, SituacaoEvento};
 use crate::db::repositorio::notas::{self, Nota, Situacao};
 use crate::db::repositorio::tarefas::{self, NovaTarefa, Tarefa, TipoTarefa};
@@ -27,6 +27,9 @@ const TENTATIVAS_DA_TRANSMISSAO: i64 = 1_000;
 pub struct PedidoCancelamento {
     /// Justificativa.
     pub justificativa: String,
+    /// NFS-e: 1 erro na emissão, 2 serviço não prestado, 9 outros (padrão).
+    #[serde(default)]
+    pub codigo: Option<u8>,
 }
 
 /// Resultado do cancelamento.
@@ -50,15 +53,26 @@ pub async fn cancelar(
 ) -> Result<Cancelamento, ErroApi> {
     let mut e = Erros::new();
     e.justificativa("justificativa", &mut pedido.justificativa, 255);
-    e.concluir()?;
     let nota = notas::nota(&estado.pool, id).await?;
-    cancelar_nota(estado, &nota, &pedido.justificativa).await
+    e.exigir(
+        pedido
+            .codigo
+            .is_none_or(|c| nota.modelo == Modelo::Nfse && nfse::MOTIVOS.contains(&c)),
+        "codigo",
+        "só na NFS-e: 1, 2 ou 9",
+    );
+    e.concluir()?;
+    cancelar_nota(estado, &nota, &pedido.justificativa, pedido.codigo).await
 }
+
+/// Código do motivo na NFS-e, quando o pedido não diz: outros.
+const OUTROS: u8 = 9;
 
 async fn cancelar_nota(
     estado: &AppState,
     nota: &Nota,
     justificativa: &str,
+    codigo: Option<u8>,
 ) -> Result<Cancelamento, ErroApi> {
     let id = nota.id;
     if let Some(outra) = nota.substituta_id {
@@ -68,10 +82,10 @@ async fn cancelar_nota(
     }
     let (evento, tarefas) = match nota.situacao {
         Situacao::Autorizada => (
-            Some(cancelar_autorizada(estado, id, justificativa).await?),
+            Some(cancelar_autorizada(estado, id, justificativa, codigo).await?),
             Vec::new(),
         ),
-        s if s.pendente() => (None, agendar(estado, id, justificativa).await?),
+        s if s.pendente() => (None, agendar(estado, id, justificativa, codigo).await?),
         s => {
             return Err(ErroApi::Conflito(format!("a nota {id} está {s}")));
         }
@@ -88,10 +102,15 @@ pub async fn cancelar_autorizada(
     estado: &AppState,
     id: i64,
     justificativa: &str,
+    codigo: Option<u8>,
 ) -> Result<EventoFiscal, ErroApi> {
     let _trava = travar(estado, id)?;
     let nota = notas::nota(&estado.pool, id).await?;
     reemissao::exigir(&nota, &[Situacao::Autorizada])?;
+    if nota.modelo == Modelo::Nfse {
+        let codigo = codigo.unwrap_or(OUTROS);
+        return registrado(nfse::cancelar(estado, &nota, codigo, justificativa).await?);
+    }
     conferir_prazo(estado, &nota)?;
     let detalhe = DetalheEvento::Cancelamento {
         protocolo: eventos::protocolo(&nota)?,
@@ -140,7 +159,12 @@ fn conferir_prazo(estado: &AppState, nota: &Nota) -> Result<(), ErroApi> {
 }
 
 /// Agenda transmitir → cancelar.
-async fn agendar(estado: &AppState, id: i64, justificativa: &str) -> Result<Vec<Tarefa>, ErroApi> {
+async fn agendar(
+    estado: &AppState,
+    id: i64,
+    justificativa: &str,
+    codigo: Option<u8>,
+) -> Result<Vec<Tarefa>, ErroApi> {
     let mut tx = estado.pool.begin_with("BEGIN IMMEDIATE").await?;
     let ja: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM tarefas WHERE nota_id = ? AND tipo = 'cancelar'
@@ -161,7 +185,7 @@ async fn agendar(estado: &AppState, id: i64, justificativa: &str) -> Result<Vec<
     let transmitir = tarefas::criar(&mut tx, &transmitir).await?;
     let cancelar = NovaTarefa {
         depende_de: Some(transmitir),
-        parametros: Some(json!({ "justificativa": justificativa })),
+        parametros: Some(json!({ "justificativa": justificativa, "codigo": codigo })),
         ..NovaTarefa::da_nota(TipoTarefa::Cancelar, id, estado.agora())
     };
     let cancelar = tarefas::criar(&mut tx, &cancelar).await?;
@@ -274,7 +298,7 @@ pub async fn cancelar_venda(
             evento: None,
             tarefas: Vec::new(),
         }),
-        Some(n) => Some(cancelar_nota(estado, &n, &motivo).await?),
+        Some(n) => Some(cancelar_nota(estado, &n, &motivo, None).await?),
         None => None,
     };
     let mut tx = estado.pool.begin_with("BEGIN IMMEDIATE").await?;

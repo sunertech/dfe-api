@@ -14,6 +14,7 @@ pub mod exportacao;
 pub mod inutilizacao;
 pub mod montagem;
 pub mod nfe;
+pub mod nfse;
 pub mod notificacoes;
 pub mod numeracao;
 pub mod reconciliacao;

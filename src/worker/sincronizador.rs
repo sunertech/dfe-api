@@ -6,8 +6,9 @@ use std::collections::HashSet;
 use crate::db::repositorio::alertas::{self as tabela, Severidade};
 use crate::db::repositorio::contingencias::{self, TipoContingencia};
 use crate::db::repositorio::notas::{self, Situacao};
+use crate::db::tipos::Modelo;
 use crate::dominio::emissao::{self, Envio};
-use crate::dominio::{alertas, contexto, contingencia};
+use crate::dominio::{alertas, contexto, contingencia, nfse};
 use crate::erro::ErroApi;
 use crate::estado::{AppState, Trava};
 use crate::tempo::Instante;
@@ -61,6 +62,9 @@ pub async fn transmitir(estado: &AppState, id: i64) -> Result<Option<Envio>, Err
             emissao::retomar(estado, &nota).await?;
             let nota = notas::nota(&estado.pool, id).await?;
             Ok(Some(Envio::Respondido(nota.situacao)))
+        }
+        Situacao::Assinada if nota.modelo == Modelo::Nfse => {
+            nfse::transmitir_pendente(estado, &nota).await.map(Some)
         }
         Situacao::Assinada | Situacao::Contingencia => {
             let ctx = contexto::da_nota(estado, &nota).await?;

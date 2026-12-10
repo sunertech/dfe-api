@@ -12,6 +12,7 @@ use super::extrair::{Consulta, Id, Lista, Paginacao};
 use crate::db::repositorio::eventos::{self, EventoFiscal};
 use crate::db::repositorio::notas::{self, Dono, FiltroNotas, Historico, Nota, Situacao, TipoXml};
 use crate::db::repositorio::vendas;
+use crate::db::tipos::Modelo;
 use crate::dominio::configuracoes::FormatoCupom;
 use crate::dominio::{contingencia, documentos, reconciliacao, reemissao};
 use crate::erro::ErroApi;
@@ -51,10 +52,7 @@ async fn detalhar(State(estado): State<AppState>, Id(id): Id) -> Result<Json<Not
 }
 
 /// *Snapshot* da nota: é sobre ele que se aplicam as `correcoes` da reemissão.
-async fn payload(
-    State(estado): State<AppState>,
-    Id(id): Id,
-) -> Result<Json<dfe::entidade::Nota>, ErroApi> {
+async fn payload(State(estado): State<AppState>, Id(id): Id) -> Result<Json<Value>, ErroApi> {
     notas::payload(&estado.pool, id).await.map(Json)
 }
 
@@ -203,8 +201,11 @@ async fn xml(
     Consulta(filtro): Consulta<FiltroXml>,
 ) -> Result<Response, ErroApi> {
     let nota = notas::nota(&estado.pool, id).await?;
+    let nfse = nota.modelo == Modelo::Nfse;
     let tipo = match filtro.tipo.unwrap_or(TipoDeXml::Autorizado) {
+        TipoDeXml::Autorizado if nfse => TipoXml::Nfse,
         TipoDeXml::Autorizado => TipoXml::Autorizado,
+        TipoDeXml::Assinado if nfse => TipoXml::Dps,
         TipoDeXml::Assinado => TipoXml::Assinado,
         TipoDeXml::Retorno => TipoXml::Retorno,
     };

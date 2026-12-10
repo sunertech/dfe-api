@@ -21,6 +21,7 @@ use crate::db::tipos::Modelo;
 use crate::dominio::avulsa::{self, PedidoNfce};
 use crate::dominio::configuracoes::FormatoCupom;
 use crate::dominio::nfe::{self as dominio_nfe, OpcoesDaVenda};
+use crate::dominio::nfse as dominio_nfse;
 use crate::dominio::reemissao::{self, Reemissao};
 use crate::dominio::{contingencia, documentos, emissao, montagem, numeracao};
 use crate::erro::ErroApi;
@@ -33,6 +34,7 @@ pub fn rotas() -> Router<AppState> {
         .route("/v1/vendas/{id}/finalizar", post(finalizar))
         .route("/v1/nfce", post(nfce))
         .route("/v1/nfe", post(avulsa_nfe))
+        .route("/v1/nfse", post(nfse))
         .route("/v1/notas/{id}/reemitir", post(reemitir))
 }
 
@@ -431,6 +433,30 @@ async fn avulsa_nfe(
                 return Ok(resposta);
             }
             let nota = dominio_nfe::emitir(&e, de_json(pedido)?, chave).await?;
+            responder(&e, nota, &opcoes).await
+        },
+    )
+    .await
+}
+
+async fn nfse(
+    State(estado): State<AppState>,
+    cabecalhos: HeaderMap,
+    Corpo(corpo): Corpo<Value>,
+) -> Response {
+    let pedido = corpo.clone();
+    let e = estado.clone();
+    idempotencia::executar(
+        &estado,
+        &cabecalhos,
+        "POST /v1/nfse".into(),
+        &corpo,
+        move |chave| async move {
+            let opcoes = Opcoes::default();
+            if let Some(resposta) = ja_emitida(&e, chave.as_ref(), &opcoes).await? {
+                return Ok(resposta);
+            }
+            let nota = dominio_nfse::emitir(&e, de_json(pedido)?, chave).await?;
             responder(&e, nota, &opcoes).await
         },
     )

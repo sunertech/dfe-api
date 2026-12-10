@@ -7,6 +7,7 @@ use serde_json::Value;
 use super::contexto;
 use super::emissao;
 use super::montagem;
+use super::nfse;
 use crate::db::repositorio::cadastro::{Registro, buscar, mesclar};
 use crate::db::repositorio::emitentes::Emitente;
 use crate::db::repositorio::notas::{self, Mudanca, Nota, Situacao, TipoEmissao};
@@ -40,8 +41,15 @@ pub async fn reemitir(estado: &AppState, id: i64, pedido: Reemissao) -> Result<i
         .ok_or_else(|| ErroApi::Ocupado(format!("a nota {id} está sendo processada")))?;
     let nota = notas::nota(&estado.pool, id).await?;
     exigir(&nota, &[Situacao::Rejeitada])?;
+    if nota.modelo == Modelo::Nfse {
+        if pedido.remontar {
+            return Err(ErroApi::campo("remontar", "só para NFC-e: use correcoes"));
+        }
+        nfse::reemitir(estado, &nota, pedido.correcoes).await?;
+        return Ok(id);
+    }
     let ctx = contexto::da_nota(estado, &nota).await?;
-    let gravada = notas::payload(&estado.pool, id).await?;
+    let gravada: NotaLib = notas::payload(&estado.pool, id).await?;
     let mut produtos = notas::produtos(&estado.pool, id).await?;
     let mut nova = if pedido.remontar {
         let montada = remontar(estado, &nota).await?;

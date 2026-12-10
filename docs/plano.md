@@ -328,7 +328,7 @@ Duplicidade com **outra** chave (539) não se resolve consultando: a nota fica `
 - **Largura:** cada caixa guarda `cupom_colunas` (80 mm ≈ 48, 58 mm ≈ 32) e `cupom_colunas_condensado` (80 mm ≈ 64, ou nulo); a requisição pode sobrescrever com `colunas`/`colunas_condensado`.
 - **Comprovante não fiscal** (pré-conta): mesmas linhas formatadas, montadas pela API com o `Formatador` da Lib.
 - **NF-e:** `GET /v1/notas/{id}/danfe` → PDF.
-- **NFS-e:** `GET /v1/notas/{id}/danfe` → DANFSe obtido do ADN.
+- **NFS-e:** o DANFSe ainda não é gerado (`409`): o ADN deixou de fornecer o PDF, que agora cabe ao emissor (A22).
 - A API **não imprime**: não há cadastro de impressoras nem comunicação com dispositivos.
 
 ### 7.9 Notificações (SSE)
@@ -391,6 +391,14 @@ A Lib consulta o `Provedor` a cada nota e item, quase sempre com as mesmas chave
 - O `sha256` é do XML descomprimido e é conferido na exportação.
 - Em aberto: descarte do `assinado` depois da autorização (A13), arquivo morto anual (A14), snapshot comprimido (A15) e cópia em nuvem (A16).
 
+### 7.13 NFS-e Nacional
+
+- O *snapshot* da nota é a DPS, e o número da nota é o da DPS. O número da NFS-e e a chave (50 dígitos) são dados pela Sefin e só existem depois da autorização: `motivo` = "NFS-e nº N" e `protocolo` = número do DFSe.
+- **Não há contingência.** A DPS que não chegou fica `assinada`, e o sincronizador envia de novo o mesmo XML. Sem resposta (timeout, HTTP 5xx ou resposta inválida), fica `incerta`.
+- O reconciliador consulta pela identificação da DPS (`GET /dps/{id}`), que não depende da chave. Achou: baixa a NFS-e e autoriza. Não achou: envia a mesma DPS de novo. Reenviar não duplica a nota, porque a Sefin recusa DPS repetida (E0014), e essa recusa leva de volta à consulta.
+- Rejeitada: `/reemitir` com `correcoes` sobre a DPS, no mesmo número.
+- Cancelamento pelo evento 101101. Para trocar uma nota, emite-se outra com `substituicao`, e a antiga fica `substituida`.
+
 ---
 
 ## 8. Workers
@@ -422,10 +430,12 @@ Desligamento gracioso: termina a tarefa em andamento e grava o estado antes de s
 | F6 | ✅ | Notificações SSE e alertas | — | PDV de teste recebe `nota.autorizada` de nota que estava em contingência |
 | F7 | ✅ | Eventos (cancelamento), inutilização, exportação, relatórios | E5 | Cancelamento, inutilização e ZIP do contador |
 | F8 | ✅ | NF-e 55 (SVC, CC-e, DANFE PDF) | E7 | Venda a CNPJ e devolução autorizadas |
-| F9 |  | NFS-e Nacional | E8 | DPS autorizada na produção restrita |
+| F9 | ✅ | NFS-e Nacional | E8 | Emissão, reconciliação, substituição e cancelamento com a Sefin simulada; DPS autorizada na produção restrita (pendente, ver abaixo) |
 | F10 |  | Instalação como serviço do Windows (`instalar-servico`) | — | Inicia com a máquina; reinicia sozinho após falha; ACL de `.env` e `storage/` |
 
 Fora do v1 (endpoint já desenhado): envio da nota por e-mail.
+
+F4, F5, F7, F8 e F9 foram testadas com a SEFAZ e a Sefin **simuladas** (§10). Falta repetir em homologação (NFC-e e NF-e) e na produção restrita (NFS-e), com o certificado do emitente.
 
 ---
 

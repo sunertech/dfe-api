@@ -14,6 +14,7 @@
 | A15 | Snapshot `notas.payload` | JSON em texto | JSON em gzip junto com os XMLs |
 | A16 | Cópia em nuvem (S3/R2) | Não existe | Fora do v1, desenhada |
 | A21 | Base do PIS/COFINS com o ICMS | Valor do item, com o ICMS dentro | Excluir o ICMS (Tema 69 do STF), na Lib |
+| A22 | DANFSe (PDF da NFS-e) | Não é gerado (`409`) | Gerar na Lib, no leiaute da NT 008/2026 |
 
 ---
 
@@ -146,3 +147,16 @@ Se aprovada:
 2. Excluir o ICMS próprio da base na Lib, com uma opção por emitente para quem não quiser.
 
 **Recomendação.** Opção 2, confirmando antes com o contador. Como a regra vale só até o fim de 2026, também é razoável não fazer nada se nenhum emitente do regime normal entrar em produção até lá.
+
+---
+
+## A22 — DANFSe
+
+**Contexto.** O plano previa baixar o DANFSe (PDF da NFS-e) do ADN. Essa API foi suspensa em 03/08/2026, e a Nota Técnica SE/CGNFS-e 008/2026 passou a geração do PDF para o emissor, com leiaute definido. A DFe-Lib ainda não gera esse documento, então `GET /v1/notas/{id}/danfe` responde `409` na NFS-e. O XML e a consulta no portal nacional continuam disponíveis.
+
+**Opções.**
+
+1. Gerar o DANFSe na DFe-Lib, no leiaute da nota técnica, como já é feito com o DANFE.
+2. Deixar sem PDF: quem precisar consulta a nota no portal nacional.
+
+**Recomendação.** Opção 1, antes de usar a NFS-e em produção. É preciso ler a nota técnica inteira: as datas de obrigatoriedade foram prorrogadas mais de uma vez.

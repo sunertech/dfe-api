@@ -11,7 +11,7 @@ use sqlx::SqliteConnection;
 
 use super::contexto::{self, NOTA};
 use super::montagem::{self, Montada};
-use super::{alertas, contingencia, notificacoes, numeracao};
+use super::{alertas, contingencia, nfse, notificacoes, numeracao};
 use crate::db::repositorio::alertas::Severidade;
 use crate::db::repositorio::cadastro::Registro;
 use crate::db::repositorio::contingencias::{self, Contingencia, TipoContingencia};
@@ -163,8 +163,12 @@ pub async fn processar(
 
 /// Retoma uma nota `criada` que não chegou a ser assinada (o processo parou no meio).
 pub async fn retomar(estado: &AppState, registro: &Nota) -> Result<i64, ErroApi> {
+    if registro.modelo == Modelo::Nfse {
+        nfse::retomar(estado, registro).await?;
+        return Ok(registro.id);
+    }
     let ctx = contexto::da_nota(estado, registro).await?;
-    let mut nota = notas::payload(&estado.pool, registro.id).await?;
+    let mut nota: NotaLib = notas::payload(&estado.pool, registro.id).await?;
     if nota.emissao == Emissao::Normal {
         // Ninguém viu a nota ainda: ela sai com a data de agora.
         let agora = montagem::agora_do_emitente(estado, &nota.emitente).await?;

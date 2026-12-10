@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use dfe::comunicacao::rest::{compactar, descompactar};
 use dfe::comunicacao::{ClienteHttp, ErroComunicacao, RequisicaoHttp, RespostaHttp};
+use serde_json::{Value, json};
 
 /// Como responder ao próximo pedido.
 #[derive(Debug, Clone)]
@@ -40,6 +42,10 @@ pub enum Servico {
     Evento,
     Inutilizacao,
     Recibo,
+    NfseEmissao,
+    NfseDps,
+    NfseConsulta,
+    NfseEvento,
 }
 
 #[derive(Default)]
@@ -49,6 +55,8 @@ struct Memoria {
     /// Série/número (da chave) → chave, para a duplicidade 539.
     numeros: HashMap<String, String>,
     canceladas: HashSet<String>,
+    /// `Id` da DPS → chave e XML da NFS-e.
+    nfse: HashMap<String, (String, String)>,
     /// Lote recebido, por processar.
     lote: String,
     /// Chave → `procEventoNFe` dos eventos registrados.
@@ -171,6 +179,74 @@ impl Sefaz {
             .unwrap_or(Resposta::Normal)
     }
 
+    /// Sefin Nacional (NFS-e).
+    fn sefin(&self, servico: Servico, r: &RequisicaoHttp) -> Result<RespostaHttp, ErroComunicacao> {
+        let json = |status, v: Value| {
+            Ok(RespostaHttp {
+                status,
+                corpo: v.to_string(),
+            })
+        };
+        match self.resposta(servico) {
+            Resposta::Conexao => Err(ErroComunicacao::Conexao("conexão recusada".into())),
+            Resposta::Timeout => Err(ErroComunicacao::Timeout),
+            Resposta::TimeoutProcessada => {
+                self.processar_nfse(servico, r);
+                Err(ErroComunicacao::Timeout)
+            }
+            Resposta::Http(status) => json(status, json!({})),
+            Resposta::Rejeita(codigo, descricao) => json(
+                400,
+                json!({ "erros": [{ "Codigo": format!("E{codigo:04}"),
+                                    "Descricao": descricao }] }),
+            ),
+            _ => {
+                let (status, corpo) = self.processar_nfse(servico, r);
+                json(status, corpo)
+            }
+        }
+    }
+
+    fn processar_nfse(&self, servico: Servico, r: &RequisicaoHttp) -> (u16, Value) {
+        let mut m = self.memoria.lock().unwrap();
+        let corpo: Value = serde_json::from_str(&r.corpo).unwrap_or_default();
+        let ultimo = r.url.rsplit('/').next().unwrap().to_string();
+        match servico {
+            Servico::NfseEmissao => {
+                let dps = descompactar(corpo["dpsXmlGZipB64"].as_str().unwrap()).unwrap();
+                let id = dps.split("Id=\"").nth(1).unwrap()[..45].to_string();
+                if m.nfse.contains_key(&id) {
+                    let erro = json!({ "Codigo": "E0014", "Descricao": "DPS já utilizada" });
+                    return (400, json!({ "erros": [erro] }));
+                }
+                let n = m.nfse.len() + 1;
+                let chave = format!("4118402220615725000011600000000000{n:02}26120000000019");
+                let xml = nfse(&dps, &chave, n);
+                m.nfse.insert(id, (chave.clone(), xml.clone()));
+                let corpo = json!({ "chaveAcesso": chave,
+                                    "nfseXmlGZipB64": compactar(&xml).unwrap() });
+                (201, corpo)
+            }
+            Servico::NfseDps => match m.nfse.get(&ultimo) {
+                Some((chave, _)) => (200, json!({ "chaveAcesso": chave })),
+                None => (404, json!({})),
+            },
+            Servico::NfseConsulta => match m.nfse.values().find(|(c, _)| *c == ultimo) {
+                Some((_, xml)) => (200, json!({ "nfseXmlGZipB64": compactar(xml).unwrap() })),
+                None => (404, json!({})),
+            },
+            Servico::NfseEvento => {
+                let pedido = corpo["pedidoRegistroEventoXmlGZipB64"].as_str().unwrap();
+                let evento = evento_nfse(&descompactar(pedido).unwrap());
+                (
+                    201,
+                    json!({ "eventoXmlGZipB64": compactar(&evento).unwrap() }),
+                )
+            }
+            _ => unreachable!(),
+        }
+    }
+
     fn processar(&self, servico: Servico, corpo: &str) -> String {
         let mut m = self.memoria.lock().unwrap();
         match servico {
@@ -179,6 +255,10 @@ impl Sefaz {
             Servico::Status => status(107, "Servico em Operacao"),
             Servico::Evento => evento(&mut m, corpo, None),
             Servico::Inutilizacao => inutilizar(&mut m, None),
+            Servico::NfseEmissao
+            | Servico::NfseDps
+            | Servico::NfseConsulta
+            | Servico::NfseEvento => unreachable!("é da Sefin"),
             Servico::Recibo => {
                 let lote = m.lote.clone();
                 assert!(corpo.contains("<nRec>410000000000001</nRec>"));
@@ -193,9 +273,12 @@ impl Sefaz {
 #[async_trait]
 impl ClienteHttp for Sefaz {
     async fn enviar(&self, r: RequisicaoHttp) -> Result<RespostaHttp, ErroComunicacao> {
-        let servico = servico(&r.corpo);
+        let servico = servico(&r);
         self.requisicoes.lock().unwrap().push((servico, r.clone()));
         let ok = |corpo| Ok(RespostaHttp { status: 200, corpo });
+        if r.url.contains("nfse.gov.br") {
+            return self.sefin(servico, &r);
+        }
         match self.resposta(servico) {
             Resposta::Normal => ok(self.processar(servico, &r.corpo)),
             Resposta::Demora(tempo) => {
@@ -205,7 +288,6 @@ impl ClienteHttp for Sefaz {
             Resposta::Rejeita(cstat, motivo) => ok(match servico {
                 Servico::Autorizacao => lote(&protocolo(&r.corpo, cstat, motivo, None)),
                 Servico::Consulta => situacao(cstat, motivo, &tag(&r.corpo, "chNFe"), ""),
-                Servico::Recibo => unreachable!("use Resposta::Normal"),
                 Servico::Status => status(cstat, motivo),
                 Servico::Evento => evento(
                     &mut self.memoria.lock().unwrap(),
@@ -215,6 +297,7 @@ impl ClienteHttp for Sefaz {
                 Servico::Inutilizacao => {
                     inutilizar(&mut self.memoria.lock().unwrap(), Some((cstat, motivo)))
                 }
+                _ => unreachable!("use Resposta::Normal"),
             }),
             Resposta::Recibo => {
                 self.memoria.lock().unwrap().lote = r.corpo.clone();
@@ -240,7 +323,16 @@ impl ClienteHttp for Sefaz {
     }
 }
 
-fn servico(corpo: &str) -> Servico {
+fn servico(r: &RequisicaoHttp) -> Servico {
+    let corpo = &r.corpo;
+    if r.url.contains("nfse.gov.br") {
+        return match r.url.split("/SefinNacional").nth(1).unwrap() {
+            "/nfse" => Servico::NfseEmissao,
+            u if u.ends_with("/eventos") => Servico::NfseEvento,
+            u if u.starts_with("/dps/") => Servico::NfseDps,
+            _ => Servico::NfseConsulta,
+        };
+    }
     if corpo.contains("<enviNFe") {
         Servico::Autorizacao
     } else if corpo.contains("<consSitNFe") {
@@ -429,4 +521,38 @@ fn inutilizar(m: &mut Memoria, recusa: Option<(u16, &str)>) -> String {
          <cStat>{cstat}</cStat><xMotivo>{motivo}</xMotivo><cUF>41</cUF>{QUANDO}{nprot}</infInut>\
          </retInutNFe>"
     ))
+}
+
+/// NFS-e como a Sefin devolve (sem a assinatura dela).
+fn nfse(dps: &str, chave: &str, numero: usize) -> String {
+    let valor = tag(dps, "vServ");
+    format!(
+        "<NFSe xmlns=\"http://www.sped.fazenda.gov.br/nfse\" versao=\"1.01\">\
+         <infNFSe Id=\"NFS{chave}\"><xLocEmi>Paranavaí</xLocEmi>\
+         <xLocPrestacao>Paranavaí</xLocPrestacao><nNFSe>{numero}</nNFSe>\
+         <cLocIncid>4118402</cLocIncid><xLocIncid>Paranavaí</xLocIncid>\
+         <xTribNac>Serviço</xTribNac><verAplic>SefinNac_1.0</verAplic><ambGer>2</ambGer>\
+         <tpEmis>1</tpEmis><procEmi>1</procEmi><cStat>100</cStat>\
+         <dhProc>2026-12-09T10:00:05-03:00</dhProc><nDFSe>{}</nDFSe>\
+         <emit><CNPJ>06157250000116</CNPJ><xNome>TESTE</xNome></emit>\
+         <valores><vLiq>{valor}</vLiq></valores>{dps}</infNFSe></NFSe>",
+        500 + numero
+    )
+}
+
+/// Evento de NFS-e como a Sefin devolve.
+fn evento_nfse(pedido: &str) -> String {
+    let id = &pedido.split("Id=\"PRE").nth(1).unwrap()[..56];
+    format!(
+        "<evento xmlns=\"http://www.sped.fazenda.gov.br/nfse\" versao=\"1.01\">\
+         <infEvento Id=\"EVT{id}001\"><verAplic>SefinNac_1.0</verAplic><ambGer>2</ambGer>\
+         <nSeqEvento>1</nSeqEvento><dhProc>2026-12-09T11:00:05-03:00</dhProc>\
+         <nDFSe>900</nDFSe>{pedido}</infEvento></evento>"
+    )
+}
+
+/// XML da última DPS enviada.
+pub fn ultima_dps(sefaz: &Sefaz) -> String {
+    let corpo: Value = serde_json::from_str(&sefaz.ultimo(Servico::NfseEmissao)).unwrap();
+    descompactar(corpo["dpsXmlGZipB64"].as_str().unwrap()).unwrap()
 }

@@ -105,7 +105,13 @@ async fn cancelar(estado: &AppState, t: &Tarefa, nota: i64) -> Result<Desfecho, 
         .as_ref()
         .and_then(|p| p["justificativa"].as_str())
         .ok_or_else(|| ErroApi::Conflito(format!("a tarefa {} não tem justificativa", t.id)))?;
-    let erro = match cancelamento::cancelar_autorizada(estado, nota, justificativa).await {
+    let codigo = t
+        .parametros
+        .as_ref()
+        .and_then(|p| p["codigo"].as_u64())
+        .and_then(|c| u8::try_from(c).ok());
+    let feito = cancelamento::cancelar_autorizada(estado, nota, justificativa, codigo).await;
+    let erro = match feito {
         Ok(_) => return Ok(Desfecho::Concluida),
         Err(erro @ (ErroApi::Rejeicao { .. } | ErroApi::Conflito(_))) => erro.to_string(),
         Err(outro) => return Err(outro),

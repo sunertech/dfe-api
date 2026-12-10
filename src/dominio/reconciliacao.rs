@@ -10,12 +10,13 @@ use serde::Serialize;
 use super::contexto::{self, NOTA};
 use super::emissao::{self, Envio};
 use super::eventos::{self, VERSAO_APLICATIVO};
-use super::{alertas, inutilizacao, notificacoes};
+use super::{alertas, inutilizacao, nfse, notificacoes};
 use crate::db::repositorio::alertas::{self as tabela_alertas, Severidade};
 use crate::db::repositorio::eventos::SituacaoEvento;
 use crate::db::repositorio::inutilizacoes::{self, SituacaoInutilizacao};
 use crate::db::repositorio::notas::{self, Dono, Mudanca, Nota, Situacao, TipoEmissao, TipoXml};
 use crate::db::repositorio::tarefas::{self, Desfecho, NovaTarefa, TipoTarefa};
+use crate::db::tipos::Modelo;
 use crate::erro::ErroApi;
 use crate::estado::{AppState, Trava};
 use crate::tempo::Instante;
@@ -104,6 +105,9 @@ pub async fn reconciliar(estado: &AppState, id: i64) -> Result<Desfecho, ErroApi
     let nota = notas::nota(&estado.pool, id).await?;
     if nota.situacao != Situacao::Incerta {
         return Ok(Desfecho::Concluida);
+    }
+    if nota.modelo == Modelo::Nfse {
+        return nfse::reconciliar(estado, &nota).await;
     }
     let ctx = contexto::da_nota(estado, &nota).await?;
     if let Some(recibo) = &nota.recibo {
@@ -284,6 +288,9 @@ pub async fn consultar(estado: &AppState, id: i64) -> Result<Consulta, ErroApi> 
         .tentar(Trava::Nota(id))
         .ok_or_else(|| ErroApi::Ocupado(format!("a nota {id} está sendo processada")))?;
     let nota = notas::nota(&estado.pool, id).await?;
+    if nota.modelo == Modelo::Nfse {
+        return nfse::consultar(estado, &nota).await;
+    }
     let ctx = contexto::da_nota(estado, &nota).await?;
     let chave = eventos::chave(&nota)?;
     let retorno = NOTA.scope(id, ctx.consultar_situacao(&chave)).await?;

@@ -135,23 +135,23 @@ CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&arquivados=&pagina=`, 
 |---|---|---|
 | POST | `/v1/nfce` **[I]** | Emissão **avulsa** de NFC-e (payload completo, sem venda prévia); devolve `nota` + `cupom` (linhas formatadas) |
 | POST | `/v1/nfe` **[I]** | Emissão **avulsa** de NF-e, inclusive devolução (§14.4) → `201` autorizada, `202` sem resposta ou lote em processamento, `422` recusada |
-| POST | `/v1/nfse` **[I]** | Emissão de NFS-e Nacional (DPS) |
+| POST | `/v1/nfse` **[I]** | Emissão de NFS-e Nacional (§14.5) → `201` autorizada, `202` sem resposta da Sefin, `422` recusada |
 | GET | `/v1/notas` | `?modelo=&situacao=&serie=&numero=&venda_id=&de=&ate=&documento=` |
 | GET | `/v1/notas/{id}` | Detalhe + situação + protocolo + QR |
 | GET | `/v1/notas/chave/{chave}` | Busca por chave de acesso |
 | GET | `/v1/notas/pendentes` | O que falta resolver: `contingencia` (com `prazo_ate` e `segundos_restantes`), `incertas`, `em_andamento` e `rejeitadas` |
-| GET | `/v1/notas/{id}/xml` | `?tipo=autorizado` (padrão, `procNFe`) \| `assinado` \| `retorno` → `application/xml` |
+| GET | `/v1/notas/{id}/xml` | `?tipo=autorizado` (padrão: `procNFe` ou a NFS-e) \| `assinado` (na NFS-e, a DPS) \| `retorno` → `application/xml` |
 | GET | `/v1/notas/{id}/cupom` | **NFC-e** ([contrato da Lib](../../DFe-Lib/docs/interfaces.md), §7), gerado do XML salvo. `?formato=linhas` (padrão, reimpressão; `&colunas=&colunas_condensado=` sobrescrevem as do caixa) \| `dados` \| `pdf` (80 mm, via do consumidor, para e-mail). `409` para outros modelos |
-| GET | `/v1/notas/{id}/danfe` | **NF-e:** DANFE A4 em PDF. **NFS-e:** DANFSe (PDF do ADN). `409` para NFC-e (use `/cupom`) |
+| GET | `/v1/notas/{id}/danfe` | **NF-e:** DANFE A4 em PDF. `409` para NFC-e (use `/cupom`) e, por enquanto, para NFS-e (decisão A22) |
 | GET | `/v1/notas/{id}/historico` | Transições de estado |
-| GET | `/v1/notas/{id}/payload` | *Snapshot* da nota (entidade `Nota` da Lib): é sobre ele que se aplicam as `correcoes` do `/reemitir` |
+| GET | `/v1/notas/{id}/payload` | *Snapshot* da nota (entidade `Nota` da Lib, ou `Dps` na NFS-e): é sobre ele que se aplicam as `correcoes` do `/reemitir` |
 | GET | `/v1/notas/{id}/eventos` | Eventos fiscais da nota |
 | POST | `/v1/notas/{id}/enviar-email` | *(fora do v1)* `{para}` com XML + PDF (cupom 80 mm na NFC-e, DANFE A4 na NF-e) |
 | POST | `/v1/notas/{id}/transmitir` | Transmite agora (`criada`, `assinada` ou `contingencia`), mesmo com contingência aberta → `200` autorizada, `202` ainda sem resposta, `422` recusada |
 | POST | `/v1/notas/{id}/consultar` | Consulta na SEFAZ e acerta a situação local → `{nota, sefaz: {situacao, cstat, motivo}}`, `situacao` ∈ `autorizada`, `cancelada`, `denegada`, `inexistente`, `outra` |
 | POST | `/v1/notas/{id}/reemitir` **[I]** | Nota `rejeitada`: `{correcoes?, remontar?}` e reenvia com **o mesmo número**. `correcoes` é um *merge patch* sobre o `/payload` (modelo, série, número, código e emissão não mudam); `remontar: true` refaz a nota a partir da venda, com o cadastro de hoje. Aceita as opções do cupom e responde como a emissão. Correção inválida → `400`, sem mudar a nota |
 | POST | `/v1/notas/{id}/descartar` | Nota `rejeitada`/`criada`/`assinada`, nunca autorizada: abandona, libera a venda para outra nota e agenda inutilização do número |
-| POST | `/v1/notas/{id}/cancelar` **[I]** | `{justificativa}` (15–255 caracteres): evento 110111 → `200`; `202` com as tarefas, se a nota ainda não foi autorizada; `409` fora do prazo (`prazo_cancelamento_*`); `422` recusado pela SEFAZ; `503` sem resposta (pode repetir) |
+| POST | `/v1/notas/{id}/cancelar` **[I]** | `{justificativa}` (15–255 caracteres): evento 110111 → `200`; na NFS-e, evento 101101, com `codigo` = 1 (erro na emissão), 2 (serviço não prestado) ou 9 (outros, o padrão); `202` com as tarefas, se a nota ainda não foi autorizada; `409` fora do prazo (`prazo_cancelamento_*`); `422` recusado pela SEFAZ; `503` sem resposta (pode repetir) |
 | POST | `/v1/notas/{id}/cancelar-substituicao` **[I]** | NFC-e: `{chave_substituta, justificativa}`: evento 110112 (normalmente automático pelo reconciliador) |
 | POST | `/v1/notas/{id}/carta-correcao` **[I]** | NF-e: `{texto}` (15 a 1.000 caracteres): evento 110110 (sequência automática, até 20) → `{evento}` |
 | POST | `/v1/notas/{id}/eventos` **[I]** | NF-e: evento RTC genérico `{tipo, dados}`. *(Fora do v1: entra conforme a Lib for suportando cada evento)* |
@@ -305,6 +305,33 @@ POST /v1/nfe
 | `desconto`, `acrescimo`, `frete`, `seguro` | `0`, rateados nos itens |
 | `transporte`, `cobranca`, `retirada`, `entrega`, `intermediador` | Entidades da DFe-Lib |
 | `data_saida`, `informacoes`, `informacoes_fisco`, `emitente_id`, `caixa_id`, `serie` | — |
+
+### 14.5 NFS-e
+
+```http
+POST /v1/nfse
+{
+  "servico_id": 3,
+  "valor": "150.00",
+  "tomador": { "documento": "529.982.247-25", "nome": "Fulano de Tal" }
+}
+```
+
+| Campo | Padrão |
+|---|---|
+| `servico_id` | Obrigatório. Dá o código de tributação, a descrição, o preço e o ISS |
+| `cliente_id` + `endereco_id?` **ou** `tomador` | Nenhum: a nota sai sem tomador. `tomador`: `{documento, nome, im?, email?, telefone?, endereco?}`; o endereço, como na NF-e (§14.4), com `cep` obrigatório |
+| `valor`, `descricao`, `iss_aliquota`, `iss_retido` | Os do cadastro do serviço |
+| `competencia` | Hoje |
+| `municipio_prestacao` | O do emitente |
+| `desconto_incondicionado`, `desconto_condicionado` | `0` |
+| `tributacao_iss` (`tribISSQN`) | `1`, operação tributável |
+| `regime_especial` (`regEspTrib`) | `0`, nenhum |
+| `substituicao` | `{chave, motivo, descricao?}` da nota que esta substitui |
+| `deducao`, `federal`, `total_tributos`, `ibs_cbs` | Entidades da DFe-Lib |
+| `informacoes`, `emitente_id`, `serie` | — |
+
+A série é cadastrada com `modelo: "nfse"`. Tomador estrangeiro ainda não é atendido.
 
 ---
 

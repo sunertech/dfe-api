@@ -128,6 +128,11 @@ pub async fn danfe(estado: &Estado, nota: &Nota) -> Result<Vec<u8>, ErroApi> {
             nota.id
         )));
     }
+    if nota.modelo == Modelo::Nfse {
+        return Err(ErroApi::Conflito(
+            "o DANFSe ainda não é gerado por aqui: use o XML ou o portal nacional da NFS-e".into(),
+        ));
+    }
     let xml = notas::ler_xml(&estado.pool, Dono::Nota(nota.id), TipoXml::Autorizado)
         .await?
         .ok_or_else(|| ErroApi::Conflito(format!("a nota {} não foi autorizada", nota.id)))?;

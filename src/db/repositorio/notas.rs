@@ -4,6 +4,7 @@ use chrono::NaiveDate;
 use dfe::calculo::{Calculo, ItemCalculado};
 use dfe::comum::Valor;
 use dfe::entidade::Nota as NotaLib;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sqlx::{AssertSqlSafe, FromRow, QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 
@@ -212,8 +213,8 @@ pub async fn por_situacao(pool: &SqlitePool, situacoes: &[Situacao]) -> Result<V
     Ok(q.build_query_as().fetch_all(pool).await?)
 }
 
-/// *Snapshot* da entidade usada para gerar o XML.
-pub async fn payload(pool: &SqlitePool, id: i64) -> Result<NotaLib, ErroApi> {
+/// *Snapshot* da entidade usada para gerar o XML (`Nota`, ou `Dps` na NFS-e).
+pub async fn payload<T: DeserializeOwned>(pool: &SqlitePool, id: i64) -> Result<T, ErroApi> {
     let texto: String = sqlx::query_scalar("SELECT payload FROM notas WHERE id = ?")
         .bind(id)
         .fetch_optional(pool)
@@ -557,6 +558,42 @@ pub async fn gravar_protocolo(
         .bind(id)
         .execute(conexao)
         .await?;
+    Ok(())
+}
+
+/// Grava a chave da NFS-e, que só existe depois de autorizada.
+pub async fn gravar_chave(
+    conexao: &mut SqliteConnection,
+    id: i64,
+    chave: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE notas SET chave = ? WHERE id = ?")
+        .bind(chave)
+        .bind(id)
+        .execute(conexao)
+        .await?;
+    Ok(())
+}
+
+/// Grava o serviço da NFS-e como item (relatórios).
+pub async fn gravar_servico(
+    conexao: &mut SqliteConnection,
+    id: i64,
+    codigo: &str,
+    descricao: &str,
+    valor: Escala4,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO nota_itens (nota_id, numero, codigo, descricao, quantidade, valor_total)
+         VALUES (?, 1, ?, ?, ?, ?)",
+    )
+    .bind(id)
+    .bind(codigo)
+    .bind(descricao)
+    .bind(Escala4::de_bruto(10_000))
+    .bind(valor)
+    .execute(conexao)
+    .await?;
     Ok(())
 }
 
