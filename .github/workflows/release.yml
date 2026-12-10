@@ -1,0 +1,71 @@
+# Publica uma versão: uma tag v* testa, compila e cria o release com o .zip.
+# Tag com hífen (v0.1.0-beta.1) sai marcada como versão de teste.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: DFe-API
+    env:
+      # O runtime do Visual C++ vai dentro do executável, que roda em qualquer Windows.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - name: Manter os fins de linha
+        working-directory: .
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+        with:
+          path: DFe-API
+
+      # A API procura a biblioteca numa pasta ao lado.
+      - uses: actions/checkout@v7
+        with:
+          repository: sunertech/dfe-lib
+          path: DFe-Lib
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: libxml2
+        run: |
+          vcpkg install "libxml2[core]:x64-windows-static"
+          if ($LASTEXITCODE) { exit 1 }
+          "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
+
+      - name: Testes
+        run: cargo test --locked
+
+      - name: Compilar
+        run: cargo build --release --locked
+
+      - name: Montar o .zip
+        run: |
+          New-Item -ItemType Directory pacote | Out-Null
+          ./target/release/dfe-api.exe preparar-banco --dados dados --saida pacote/banco-inicial.db
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item target/release/dfe-api.exe, .env.example, LICENSE, README.md, llms-full.txt pacote
+          Compress-Archive pacote/* dfe-api-windows-x64.zip
+          $hash = (Get-FileHash dfe-api-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  dfe-api-windows-x64.zip" | Set-Content dfe-api-windows-x64.zip.sha256 -Encoding ascii
+
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $opcoes = @('--verify-tag', '--title', "DFe-API $tag", '--notes', "Baixe o ``dfe-api-windows-x64.zip`` e siga o [passo a passo](https://github.com/$env:GITHUB_REPOSITORY/blob/$tag/README.md#instalar).")
+          if ($tag.Contains('-')) { $opcoes += '--prerelease' }
+          gh release create $tag dfe-api-windows-x64.zip dfe-api-windows-x64.zip.sha256 @opcoes
