@@ -123,13 +123,15 @@ pub struct Contexto {
     pub interna: bool,
 }
 
-/// Item de um produto cadastrado. Os problemas são anotados com o `prefixo` (`itens[0].`).
+/// Item de um produto cadastrado, com o CFOP pedido ou o do perfil. Os problemas são
+/// anotados com o `prefixo` (`itens[0].`).
 pub async fn item_do_produto(
     estado: &Estado,
     e: &mut Erros,
     prefixo: &str,
     contexto: Contexto,
     produto: &Produto,
+    cfop_pedido: Option<u16>,
     quantias: Quantias,
 ) -> Result<Option<Item>, ErroApi> {
     let perfil: Registro<Perfil> = buscar(&estado.pool, produto.perfil_tributario_id).await?;
@@ -142,7 +144,11 @@ pub async fn item_do_produto(
     {
         e.anotar(campo("produto.ncm"), m);
     }
-    let cfop = e.conferir(&campo("cfop"), cfop(&perfil.dados, contexto.interna));
+    let cfop = match cfop_pedido {
+        Some(c) => Cfop::new(c).map_err(|e| e.to_string()),
+        None => cfop(&perfil.dados, contexto.interna),
+    };
+    let cfop = e.conferir(&campo("cfop"), cfop);
     let origem = e.conferir(
         &campo("produto.origem"),
         Origem::de_codigo(u8::try_from(produto.origem).unwrap_or(u8::MAX)),
@@ -355,6 +361,7 @@ pub async fn preencher_com_venda(
             &format!("itens[{i}]."),
             contexto,
             &produto.dados,
+            None,
             Quantias {
                 quantidade: item.quantidade,
                 preco_unitario: item.preco_unitario,

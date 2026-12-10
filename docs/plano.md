@@ -133,6 +133,7 @@ DFe-API/
 │   │   ├── montagem.rs             # venda/payload + cadastros + perfil tributário → entidade Nota da Lib
 │   │   ├── contexto.rs             # Contexto da Lib por emitente (em memória) + registro das comunicações
 │   │   ├── avulsa.rs               # emissão sem venda (catálogo do PDV)
+│   │   ├── nfe.rs                  # NF-e avulsa ou da venda
 │   │   ├── reemissao.rs            # corrigir e reemitir, ou descartar, a nota rejeitada
 │   │   ├── emissao.rs              # verificar → reservar → preparar → assinar → VALIDAR (XSD) → PERSISTIR → transmitir
 │   │   ├── contingencia.rs         # política de entrada/saída
@@ -181,7 +182,7 @@ DFe-API/
 │   ├── emitentes.rs, cadastros.rs, configuracoes.rs
 │   ├── vendas.rs
 │   ├── emissao.rs                  # inclui o cupom em linhas na resposta e a numeração concorrente
-│   ├── reemissao.rs
+│   ├── reemissao.rs, nfe.rs
 │   ├── notificacoes.rs, cancelamento.rs, inutilizacao.rs, relatorios.rs, manutencao.rs
 │   ├── sincronizacao.rs            # transmissão das pendentes, monitor da SEFAZ, retomada depois de queda
 │   ├── contingencia.rs
@@ -307,7 +308,7 @@ Duplicidade com **outra** chave (539) não se resolve consultando: a nota fica `
 ### 7.5 NF-e (55)
 
 - Preferir autorização **síncrona**; se a UF responder com recibo → tarefa `consultar_recibo`.
-- **Sem troca automática para SVC com nota incerta:** primeiro consulta. A SVC (AN/RS) é ativada pelo monitor (UF fora do ar) ou manualmente.
+- **Sem troca automática para SVC com nota incerta:** primeiro consulta. A SVC (AN/RS) é ativada pelo monitor (a SEFAZ da UF respondeu 108 ou 109, serviço paralisado) ou manualmente. Falha de conexão não ativa: pode ser a internet da loja.
 - No v1, eventos de NF-e = **cancelamento + CC-e**; os demais eventos RTC entram sob demanda.
 - DANFE A4 em PDF via `GET /v1/notas/{id}/danfe`.
 
@@ -420,7 +421,7 @@ Desligamento gracioso: termina a tarefa em andamento e grava o estado antes de s
 | F5 | ✅ | Contingência, sincronizador, reconciliador, monitor | E6 | Testes com SEFAZ simulada: não chegou / timeout / duplicidade / 217 / 110112 |
 | F6 | ✅ | Notificações SSE e alertas | — | PDV de teste recebe `nota.autorizada` de nota que estava em contingência |
 | F7 | ✅ | Eventos (cancelamento), inutilização, exportação, relatórios | E5 | Cancelamento, inutilização e ZIP do contador |
-| F8 |  | NF-e 55 (SVC, CC-e, DANFE PDF) | E7 | Venda a CNPJ e devolução autorizadas |
+| F8 | ✅ | NF-e 55 (SVC, CC-e, DANFE PDF) | E7 | Venda a CNPJ e devolução autorizadas |
 | F9 |  | NFS-e Nacional | E8 | DPS autorizada na produção restrita |
 | F10 |  | Instalação como serviço do Windows (`instalar-servico`) | — | Inicia com a máquina; reinicia sozinho após falha; ACL de `.env` e `storage/` |
 

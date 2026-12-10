@@ -13,6 +13,7 @@ use super::notas::arquivo;
 use crate::db::repositorio::eventos::{self, EventoFiscal, FiltroEventos};
 use crate::db::repositorio::notas::{self, Dono, TipoXml};
 use crate::dominio::cancelamento::{self, Cancelamento};
+use crate::dominio::eventos as dominio;
 use crate::erro::ErroApi;
 use crate::estado::AppState;
 
@@ -24,6 +25,7 @@ pub fn rotas() -> Router<AppState> {
             "/v1/notas/{id}/cancelar-substituicao",
             post(cancelar_por_substituicao),
         )
+        .route("/v1/notas/{id}/carta-correcao", post(carta_correcao))
         .route("/v1/vendas/{id}/cancelar", post(cancelar_venda))
         .route("/v1/eventos", get(listar))
         .route("/v1/eventos/{id}", get(detalhar))
@@ -65,6 +67,29 @@ async fn cancelar_por_substituicao(
     idempotencia::executar(&estado, &cabecalhos, rota, &corpo, move |_| async move {
         let pedido = de_json(pedido)?;
         responder(&cancelamento::cancelar_por_substituicao(&e, id, pedido).await?)
+    })
+    .await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CartaCorrecao {
+    texto: String,
+}
+
+async fn carta_correcao(
+    State(estado): State<AppState>,
+    Path(id): Path<i64>,
+    cabecalhos: HeaderMap,
+    Corpo(corpo): Corpo<Value>,
+) -> Response {
+    let (e, pedido) = (estado.clone(), corpo.clone());
+    let rota = format!("POST /v1/notas/{id}/carta-correcao");
+    idempotencia::executar(&estado, &cabecalhos, rota, &corpo, move |_| async move {
+        let pedido: CartaCorrecao = de_json(pedido)?;
+        let evento = dominio::carta_correcao(&e, id, pedido.texto).await?;
+        let evento = cancelamento::registrado(evento)?;
+        Ok((StatusCode::OK, serde_json::json!({ "evento": evento })))
     })
     .await
 }

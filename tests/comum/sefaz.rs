@@ -27,6 +27,8 @@ pub enum Resposta {
     Lixo,
     /// Processa depois de esperar.
     Demora(Duration),
+    /// Recebe o lote e só responde na consulta do recibo.
+    Recibo,
 }
 
 /// Serviço pedido.
@@ -37,6 +39,7 @@ pub enum Servico {
     Status,
     Evento,
     Inutilizacao,
+    Recibo,
 }
 
 #[derive(Default)]
@@ -46,6 +49,8 @@ struct Memoria {
     /// Série/número (da chave) → chave, para a duplicidade 539.
     numeros: HashMap<String, String>,
     canceladas: HashSet<String>,
+    /// Lote recebido, por processar.
+    lote: String,
     /// Chave → `procEventoNFe` dos eventos registrados.
     eventos: HashMap<String, Vec<String>>,
     protocolo: u64,
@@ -174,6 +179,13 @@ impl Sefaz {
             Servico::Status => status(107, "Servico em Operacao"),
             Servico::Evento => evento(&mut m, corpo, None),
             Servico::Inutilizacao => inutilizar(&mut m, None),
+            Servico::Recibo => {
+                let lote = m.lote.clone();
+                assert!(corpo.contains("<nRec>410000000000001</nRec>"));
+                autorizar(&mut m, &lote)
+                    .replace("retEnviNFe", "retConsReciNFe")
+                    .replace("<cStat>104", "<nRec>410000000000001</nRec><cStat>104")
+            }
         }
     }
 }
@@ -193,6 +205,7 @@ impl ClienteHttp for Sefaz {
             Resposta::Rejeita(cstat, motivo) => ok(match servico {
                 Servico::Autorizacao => lote(&protocolo(&r.corpo, cstat, motivo, None)),
                 Servico::Consulta => situacao(cstat, motivo, &tag(&r.corpo, "chNFe"), ""),
+                Servico::Recibo => unreachable!("use Resposta::Normal"),
                 Servico::Status => status(cstat, motivo),
                 Servico::Evento => evento(
                     &mut self.memoria.lock().unwrap(),
@@ -203,6 +216,15 @@ impl ClienteHttp for Sefaz {
                     inutilizar(&mut self.memoria.lock().unwrap(), Some((cstat, motivo)))
                 }
             }),
+            Resposta::Recibo => {
+                self.memoria.lock().unwrap().lote = r.corpo.clone();
+                ok(soap(&format!(
+                    "<retEnviNFe {NS} versao=\"4.00\"><tpAmb>2</tpAmb>\
+                     <verAplic>TESTE</verAplic><cStat>103</cStat>\
+                     <xMotivo>Lote recebido</xMotivo><cUF>41</cUF>{QUANDO}<infRec>\
+                     <nRec>410000000000001</nRec><tMed>1</tMed></infRec></retEnviNFe>"
+                )))
+            }
             Resposta::Conexao => Err(ErroComunicacao::Conexao("conexão recusada".into())),
             Resposta::Timeout => Err(ErroComunicacao::Timeout),
             Resposta::TimeoutProcessada => {
@@ -227,6 +249,8 @@ fn servico(corpo: &str) -> Servico {
         Servico::Status
     } else if corpo.contains("<envEvento") {
         Servico::Evento
+    } else if corpo.contains("<consReciNFe") {
+        Servico::Recibo
     } else if corpo.contains("<inutNFe") {
         Servico::Inutilizacao
     } else {

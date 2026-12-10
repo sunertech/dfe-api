@@ -65,6 +65,41 @@ pub async fn abrir_automatica(
     }
 }
 
+/// Entra em contingência SVC porque a SEFAZ da UF disse que está parada.
+pub async fn abrir_svc(
+    estado: &Estado,
+    emitente: &Registro<Emitente>,
+    cstat: i64,
+) -> Result<(), ErroApi> {
+    let Some(tipo) = svc_da_uf(estado, emitente).await? else {
+        return Ok(());
+    };
+    let nova = NovaContingencia {
+        emitente_id: emitente.id,
+        modelo: Modelo::Nfe,
+        tipo,
+        motivo: format!("SEFAZ da UF fora de operação (cStat {cstat})"),
+        automatica: true,
+        inicio: Instante(estado.agora()),
+    };
+    if let Some(c) = contingencias::inserir(&estado.pool, &nova).await? {
+        aberta(estado, &c).await?;
+    }
+    Ok(())
+}
+
+/// SVC que atende a UF do emitente.
+async fn svc_da_uf(
+    estado: &Estado,
+    emitente: &Registro<Emitente>,
+) -> Result<Option<TipoContingencia>, ErroApi> {
+    let svc = Svc::padrao(emitente.dados.uf(estado).await?);
+    Ok(svc.map(|svc| match svc {
+        Svc::An => TipoContingencia::SvcAn,
+        Svc::Rs => TipoContingencia::SvcRs,
+    }))
+}
+
 /// Pedido de entrada manual.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -92,10 +127,7 @@ pub async fn abrir_manual(
     e.justificativa("motivo", &mut pedido.motivo, 256);
     let tipo = match (pedido.modelo, pedido.tipo) {
         (Modelo::Nfce, None | Some(TipoContingencia::Offline)) => Some(TipoContingencia::Offline),
-        (Modelo::Nfe, None) => Svc::padrao(emitente.dados.uf(estado).await?).map(|svc| match svc {
-            Svc::An => TipoContingencia::SvcAn,
-            Svc::Rs => TipoContingencia::SvcRs,
-        }),
+        (Modelo::Nfe, None) => svc_da_uf(estado, &emitente).await?,
         (Modelo::Nfe, Some(t @ (TipoContingencia::SvcAn | TipoContingencia::SvcRs))) => Some(t),
         _ => None,
     };

@@ -27,6 +27,7 @@ pub fn rotas() -> Router<AppState> {
         .route("/v1/notas/chave/{chave}", get(por_chave))
         .route("/v1/notas/{id}/xml", get(xml))
         .route("/v1/notas/{id}/cupom", get(cupom))
+        .route("/v1/notas/{id}/danfe", get(danfe))
         .route("/v1/notas/{id}/historico", get(historico))
         .route("/v1/notas/{id}/payload", get(payload))
         .route("/v1/notas/{id}/descartar", post(descartar))
@@ -254,6 +255,13 @@ async fn cupom(
     };
     let cupom: Option<Value> = documentos::cupom(&estado, &nota, formato, largura).await?;
     Ok(Json(cupom).into_response())
+}
+
+async fn danfe(State(estado): State<AppState>, Id(id): Id) -> Result<Response, ErroApi> {
+    let nota = notas::nota(&estado.pool, id).await?;
+    let pdf = documentos::danfe(&estado, &nota).await?;
+    let nome = format!("danfe-{}-{}.pdf", nota.serie, nota.numero);
+    Ok(arquivo("application/pdf", &nome, pdf))
 }
 
 async fn comprovante(

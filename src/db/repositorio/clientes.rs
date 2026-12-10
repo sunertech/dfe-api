@@ -198,7 +198,8 @@ pub struct EnderecoGravado {
 }
 
 impl Endereco {
-    async fn validar(&mut self, estado: &Estado) -> Result<(), ErroApi> {
+    /// Normaliza e confere.
+    pub async fn validar(&mut self, estado: &Estado) -> Result<(), ErroApi> {
         let mut e = Erros::new();
         e.texto("logradouro", &mut self.logradouro, 60);
         e.texto("numero", &mut self.numero, 60);

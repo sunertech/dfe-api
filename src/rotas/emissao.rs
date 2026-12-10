@@ -7,6 +7,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::post;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::extrair::{Corpo, de_json};
@@ -19,6 +20,7 @@ use crate::db::repositorio::vendas::{self, EstadoVenda, NovaVenda, VendaCompleta
 use crate::db::tipos::Modelo;
 use crate::dominio::avulsa::{self, PedidoNfce};
 use crate::dominio::configuracoes::FormatoCupom;
+use crate::dominio::nfe::{self as dominio_nfe, OpcoesDaVenda};
 use crate::dominio::reemissao::{self, Reemissao};
 use crate::dominio::{contingencia, documentos, emissao, montagem, numeracao};
 use crate::erro::ErroApi;
@@ -30,6 +32,7 @@ pub fn rotas() -> Router<AppState> {
     Router::new()
         .route("/v1/vendas/{id}/finalizar", post(finalizar))
         .route("/v1/nfce", post(nfce))
+        .route("/v1/nfe", post(avulsa_nfe))
         .route("/v1/notas/{id}/reemitir", post(reemitir))
 }
 
@@ -66,18 +69,26 @@ pub struct Opcoes {
 /// Campos de [`Opcoes`] no corpo do pedido.
 const CAMPOS_DAS_OPCOES: [&str; 4] = ["emitir", "cupom", "colunas", "colunas_condensado"];
 
+/// Campos de [`OpcoesDaVenda`] no corpo do pedido.
+const CAMPOS_DA_NFE: [&str; 2] = ["destinatario", "endereco_id"];
+
+/// Separa alguns campos do resto do corpo.
+fn separar<T: DeserializeOwned>(corpo: &mut Value, campos: &[&str]) -> Result<T, ErroApi> {
+    let mut separados = serde_json::Map::new();
+    if let Some(objeto) = corpo.as_object_mut() {
+        for campo in campos {
+            if let Some(v) = objeto.remove(*campo) {
+                separados.insert((*campo).into(), v);
+            }
+        }
+    }
+    de_json(Value::Object(separados))
+}
+
 impl Opcoes {
     /// Separa as opções do resto do corpo.
     fn separar(corpo: &mut Value) -> Result<Self, ErroApi> {
-        let mut opcoes = serde_json::Map::new();
-        if let Some(objeto) = corpo.as_object_mut() {
-            for campo in CAMPOS_DAS_OPCOES {
-                if let Some(v) = objeto.remove(campo) {
-                    opcoes.insert(campo.into(), v);
-                }
-            }
-        }
-        de_json(Value::Object(opcoes))
+        separar(corpo, &CAMPOS_DAS_OPCOES)
     }
 }
 
@@ -197,6 +208,11 @@ async fn criar_e_finalizar(
     if let Some(resposta) = ja_emitida(estado, chave.as_ref(), &opcoes).await? {
         return Ok(resposta);
     }
+    let nfe = if finalizar && opcoes.emitir == Emitir::Nfe {
+        separar(&mut pedido, &CAMPOS_DA_NFE)?
+    } else {
+        OpcoesDaVenda::default()
+    };
     let nova: NovaVenda = de_json(pedido)?;
     conferir_opcoes(estado, &opcoes, Some(nova.caixa_id)).await?;
     if let Some(r) = &nova.referencia_externa
@@ -209,7 +225,7 @@ async fn criar_e_finalizar(
         let venda = vendas::completa(&estado.pool, id).await?;
         return Ok((StatusCode::CREATED, serde_json::to_value(venda)?));
     }
-    let resultado = finalizar_venda(estado, id, &opcoes, chave).await;
+    let resultado = finalizar_venda(estado, id, &opcoes, &nfe, chave).await;
     // Recusada antes de existir nota: a venda desta chamada é desfeita (o pedido corrigido
     // cria outra).
     if resultado.is_err() && notas::da_venda(&estado.pool, id).await?.is_empty() {
@@ -244,7 +260,7 @@ async fn finalizar(
     cabecalhos: HeaderMap,
     Corpo(corpo): Corpo<Value>,
 ) -> Response {
-    let pedido = corpo.clone();
+    let mut pedido = corpo.clone();
     let e = estado.clone();
     idempotencia::executar(
         &estado,
@@ -252,11 +268,12 @@ async fn finalizar(
         format!("POST /v1/vendas/{id}/finalizar"),
         &corpo,
         move |chave| async move {
-            let opcoes: Opcoes = de_json(pedido)?;
+            let opcoes = Opcoes::separar(&mut pedido)?;
             if let Some(resposta) = ja_emitida(&e, chave.as_ref(), &opcoes).await? {
                 return Ok(resposta);
             }
-            finalizar_venda(&e, id, &opcoes, chave).await
+            let nfe: OpcoesDaVenda = de_json(pedido)?;
+            finalizar_venda(&e, id, &opcoes, &nfe, chave).await
         },
     )
     .await
@@ -267,6 +284,7 @@ async fn finalizar_venda(
     estado: &AppState,
     id: i64,
     opcoes: &Opcoes,
+    nfe: &OpcoesDaVenda,
     chave: Option<String>,
 ) -> Resultado {
     let _trava = estado
@@ -295,10 +313,10 @@ async fn finalizar_venda(
             let nota = emitir_nfce(estado, &v, chave).await?;
             responder(estado, nota, opcoes).await
         }
-        Emitir::Nfe => Err(ErroApi::campo(
-            "emitir",
-            "a NF-e da venda ainda não é emitida por aqui: use POST /v1/nfe",
-        )),
+        Emitir::Nfe => {
+            let nota = dominio_nfe::emitir_da_venda(estado, &v, nfe, chave).await?;
+            responder(estado, nota, opcoes).await
+        }
     }
 }
 
@@ -389,6 +407,30 @@ async fn nfce(
             let pedido: PedidoNfce = de_json(pedido)?;
             conferir_opcoes(&e, &opcoes, pedido.caixa_id).await?;
             let nota = avulsa::emitir_nfce(&e, pedido, chave).await?;
+            responder(&e, nota, &opcoes).await
+        },
+    )
+    .await
+}
+
+async fn avulsa_nfe(
+    State(estado): State<AppState>,
+    cabecalhos: HeaderMap,
+    Corpo(corpo): Corpo<Value>,
+) -> Response {
+    let pedido = corpo.clone();
+    let e = estado.clone();
+    idempotencia::executar(
+        &estado,
+        &cabecalhos,
+        "POST /v1/nfe".into(),
+        &corpo,
+        move |chave| async move {
+            let opcoes = Opcoes::default();
+            if let Some(resposta) = ja_emitida(&e, chave.as_ref(), &opcoes).await? {
+                return Ok(resposta);
+            }
+            let nota = dominio_nfe::emitir(&e, de_json(pedido)?, chave).await?;
             responder(&e, nota, &opcoes).await
         },
     )

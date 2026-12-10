@@ -4,8 +4,8 @@
 use dfe::danfe::linhas::{Alinhamento, Estilo, ViaFormatada};
 use dfe::danfe::nfce::Via;
 use dfe::danfe::{
-    CupomFormatado, CupomNfce, Formatador, OpcoesCupom, OpcoesLinhas, OpcoesPdfCupom, nfce,
-    nfce_linhas, nfce_pdf,
+    CupomFormatado, CupomNfce, Formatador, OpcoesCupom, OpcoesLinhas, OpcoesPdf, OpcoesPdfCupom,
+    nfce, nfce_linhas, nfce_pdf, nfe_pdf,
 };
 use dfe::layout::nfe_v400::ler::ler;
 use serde_json::Value;
@@ -15,7 +15,7 @@ use crate::db::escala::Escala4;
 use crate::db::repositorio::cadastro::{Registro, buscar, procurar};
 use crate::db::repositorio::caixas::{Caixa, FormaPagamento, conferir_colunas};
 use crate::db::repositorio::emitentes::Emitente;
-use crate::db::repositorio::notas::{self, Nota};
+use crate::db::repositorio::notas::{self, Dono, Nota, TipoXml};
 use crate::db::repositorio::validacao::Erros;
 use crate::db::repositorio::vendas::{VendaCompleta, reais};
 use crate::db::tipos::Modelo;
@@ -118,6 +118,20 @@ pub async fn cupom_em_pdf(
         &linhas(&dados, largura)?,
         &OpcoesPdfCupom::default(),
     )?)
+}
+
+/// DANFE A4 em PDF, do XML autorizado.
+pub async fn danfe(estado: &Estado, nota: &Nota) -> Result<Vec<u8>, ErroApi> {
+    if nota.modelo == Modelo::Nfce {
+        return Err(ErroApi::Conflito(format!(
+            "a nota {} é uma NFC-e: use /cupom",
+            nota.id
+        )));
+    }
+    let xml = notas::ler_xml(&estado.pool, Dono::Nota(nota.id), TipoXml::Autorizado)
+        .await?
+        .ok_or_else(|| ErroApi::Conflito(format!("a nota {} não foi autorizada", nota.id)))?;
+    Ok(nfe_pdf(&ler(&xml)?, &OpcoesPdf::default())?)
 }
 
 /// Quantidade sem zeros à direita, com vírgula (`1,5`).

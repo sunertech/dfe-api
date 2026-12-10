@@ -296,13 +296,10 @@ async fn item_cadastrado(
         desconto: avulso.desconto,
         acrescimo: avulso.acrescimo,
     };
-    let mut item =
-        montagem::item_do_produto(estado, e, prefixo, contexto, &produto.dados, quantias).await?;
-    if let (Some(item), Some(cfop)) = (&mut item, avulso.cfop)
-        && let Some(cfop) = e.conferir(&format!("{prefixo}cfop"), Cfop::new(cfop))
-    {
-        item.cfop = cfop;
-    }
+    let dados = &produto.dados;
+    let item =
+        montagem::item_do_produto(estado, e, prefixo, contexto, dados, avulso.cfop, quantias)
+            .await?;
     Ok((Some(produto.id), item))
 }
 

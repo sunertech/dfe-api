@@ -12,8 +12,10 @@ use crate::db::repositorio::cadastro::{Registro, buscar};
 use crate::db::repositorio::emitentes::Emitente;
 use crate::db::repositorio::eventos::{self, EventoFiscal, Resultado, SituacaoEvento};
 use crate::db::repositorio::notas::{self, Dono, Mudanca, Nota, Situacao, TipoXml};
+use crate::db::repositorio::validacao::Erros;
+use crate::db::tipos::Modelo;
 use crate::erro::ErroApi;
-use crate::estado::AppState;
+use crate::estado::{AppState, Trava};
 use crate::tempo::Instante;
 
 /// Nome da aplicação nos eventos (`verAplic`, até 20 caracteres).
@@ -122,6 +124,52 @@ pub async fn enviar(
         }
     }
     eventos::evento(&estado.pool, id).await
+}
+
+/// Máximo de cartas de correção de uma nota.
+const MAXIMO_DE_CARTAS: i64 = 20;
+
+/// Envia uma carta de correção da NF-e. A última vale no lugar das anteriores.
+pub async fn carta_correcao(
+    estado: &AppState,
+    id: i64,
+    mut texto: String,
+) -> Result<EventoFiscal, ErroApi> {
+    let mut e = Erros::new();
+    e.justificativa("texto", &mut texto, 1_000);
+    e.concluir()?;
+    let _trava = estado
+        .travas
+        .tentar(Trava::Nota(id))
+        .ok_or_else(|| ErroApi::Ocupado(format!("a nota {id} está sendo processada")))?;
+    let nota = notas::nota(&estado.pool, id).await?;
+    if nota.modelo != Modelo::Nfe {
+        return Err(ErroApi::Conflito(
+            "a carta de correção só existe na NF-e".into(),
+        ));
+    }
+    if nota.situacao != Situacao::Autorizada {
+        return Err(ErroApi::Conflito(format!(
+            "a nota {id} está {}",
+            nota.situacao
+        )));
+    }
+    let detalhe = DetalheEvento::CartaCorrecao { correcao: texto };
+    let registradas: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM eventos_fiscais WHERE nota_id = ? AND tipo = ?
+             AND situacao = 'registrado'",
+    )
+    .bind(id)
+    .bind(detalhe.tipo().to_string())
+    .fetch_one(&estado.pool)
+    .await?;
+    if registradas >= MAXIMO_DE_CARTAS {
+        return Err(ErroApi::Conflito(format!(
+            "a nota {id} já tem {MAXIMO_DE_CARTAS} cartas de correção, o máximo"
+        )));
+    }
+    let sequencia = u8::try_from(registradas + 1).map_err(|e| ErroApi::Interno(e.to_string()))?;
+    enviar(estado, &nota, detalhe, sequencia).await
 }
 
 /// Procura na SEFAZ o evento que ela diz já ter.

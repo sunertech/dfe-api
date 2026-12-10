@@ -125,7 +125,7 @@ CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&arquivados=&pagina=`, 
 | DELETE | `/v1/vendas/{id}/itens/{item_id}` | Cancela o item (marca `cancelado`) |
 | POST | `/v1/vendas/{id}/pagamentos` | Adiciona pagamento |
 | DELETE | `/v1/vendas/{id}/pagamentos/{pagamento_id}` | Estorna pagamento (só `aberta`) |
-| POST | `/v1/vendas/{id}/finalizar` **[I]** | `{emitir: "nfce"\|"nfe"\|"nenhum", cupom: "linhas"\|"dados"\|"nenhum", colunas?, colunas_condensado?, destinatario?}` → venda + nota (+ cupom na NFC-e). `409` se a venda já tem nota que vale (rejeitada: `/reemitir` ou `/descartar`). Venda fechada com `nenhum` pode ser documentada depois |
+| POST | `/v1/vendas/{id}/finalizar` **[I]** | `{emitir: "nfce"\|"nfe"\|"nenhum", cupom: "linhas"\|"dados"\|"nenhum", colunas?, colunas_condensado?, destinatario?, endereco_id?}` → venda + nota (+ cupom na NFC-e). Na NF-e o destinatário é o cliente da venda (no endereço principal ou no `endereco_id`) ou o `destinatario` (§14.4). `409` se a venda já tem nota que vale (rejeitada: `/reemitir` ou `/descartar`). Venda fechada com `nenhum` pode ser documentada depois |
 | POST | `/v1/vendas/{id}/cancelar` **[I]** | `{motivo}`: cancela a venda; nota autorizada → evento 110111 (`200`); nota ainda sem resposta da SEFAZ → tarefas transmitir → cancelar (`202`); nota rejeitada → descartada. Com nota, o `motivo` vai no evento (15 a 255 caracteres). Se a SEFAZ recusar (`422`), a venda fica como está |
 | GET | `/v1/vendas/{id}/comprovante` | Comprovante **não fiscal** (pré-conta/conferência): `?formato=linhas` (padrão, mesmo contrato de linhas do cupom) \| `pdf`; `colunas` do caixa ou da query |
 
@@ -134,7 +134,7 @@ CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&arquivados=&pagina=`, 
 | Método | Rota | Descrição |
 |---|---|---|
 | POST | `/v1/nfce` **[I]** | Emissão **avulsa** de NFC-e (payload completo, sem venda prévia); devolve `nota` + `cupom` (linhas formatadas) |
-| POST | `/v1/nfe` **[I]** | Emissão de NF-e (destinatário, transporte, cobrança, referências…) |
+| POST | `/v1/nfe` **[I]** | Emissão **avulsa** de NF-e, inclusive devolução (§14.4) → `201` autorizada, `202` sem resposta ou lote em processamento, `422` recusada |
 | POST | `/v1/nfse` **[I]** | Emissão de NFS-e Nacional (DPS) |
 | GET | `/v1/notas` | `?modelo=&situacao=&serie=&numero=&venda_id=&de=&ate=&documento=` |
 | GET | `/v1/notas/{id}` | Detalhe + situação + protocolo + QR |
@@ -153,7 +153,7 @@ CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&arquivados=&pagina=`, 
 | POST | `/v1/notas/{id}/descartar` | Nota `rejeitada`/`criada`/`assinada`, nunca autorizada: abandona, libera a venda para outra nota e agenda inutilização do número |
 | POST | `/v1/notas/{id}/cancelar` **[I]** | `{justificativa}` (15–255 caracteres): evento 110111 → `200`; `202` com as tarefas, se a nota ainda não foi autorizada; `409` fora do prazo (`prazo_cancelamento_*`); `422` recusado pela SEFAZ; `503` sem resposta (pode repetir) |
 | POST | `/v1/notas/{id}/cancelar-substituicao` **[I]** | NFC-e: `{chave_substituta, justificativa}`: evento 110112 (normalmente automático pelo reconciliador) |
-| POST | `/v1/notas/{id}/carta-correcao` **[I]** | NF-e: `{texto}`: evento 110110 (sequência automática) |
+| POST | `/v1/notas/{id}/carta-correcao` **[I]** | NF-e: `{texto}` (15 a 1.000 caracteres): evento 110110 (sequência automática, até 20) → `{evento}` |
 | POST | `/v1/notas/{id}/eventos` **[I]** | NF-e: evento RTC genérico `{tipo, dados}`. *(Fora do v1: entra conforme a Lib for suportando cada evento)* |
 
 **Nota fiscal nunca tem `DELETE`.**
@@ -279,6 +279,32 @@ Idempotency-Key: …
 ```
 
 Nota ainda em contingência → `202 Accepted` com `{ "tarefas": [ { "tipo": "transmitir" }, { "tipo": "cancelar" } ] }`.
+
+### 14.4 NF-e
+
+```http
+POST /v1/nfe
+{
+  "cliente_id": 7,
+  "itens": [ { "produto_id": 10, "quantidade": "2" } ],
+  "pagamentos": [ { "forma_pagamento_id": 3, "valor": "25.00" } ]
+}
+```
+
+| Campo | Padrão |
+|---|---|
+| `cliente_id` + `endereco_id?` **ou** `destinatario` | Obrigatório um dos dois. `destinatario`: `{documento, nome, indicador_ie?, ie?, im?, suframa?, email?, telefone?, endereco: {logradouro, numero, complemento?, bairro, municipio_codigo, cep?}}` |
+| `itens` | Como na NFC-e avulsa (§14.2). O CFOP é o do perfil, interno ou interestadual conforme a UF de destino, ou o `cfop` do item |
+| `pagamentos` | Como na NFC-e avulsa; nenhum = "sem pagamento" (90) |
+| `natureza` | `VENDA` (`DEVOLUCAO` na devolução) |
+| `operacao` | `saida` (ou `entrada`) |
+| `finalidade` | `normal` (ou `devolucao`, `complementar`, `ajuste`, ou `{tipo, subtipo}` para as notas de crédito e débito) |
+| `referencias` | Chaves das notas referenciadas (obrigatório na devolução) ou a entidade `Referencia` da DFe-Lib |
+| `consumidor_final` | `true` se o destinatário não é contribuinte |
+| `presenca` | `presencial`; `nao_se_aplica` se a finalidade não é normal |
+| `desconto`, `acrescimo`, `frete`, `seguro` | `0`, rateados nos itens |
+| `transporte`, `cobranca`, `retirada`, `entrega`, `intermediador` | Entidades da DFe-Lib |
+| `data_saida`, `informacoes`, `informacoes_fisco`, `emitente_id`, `caixa_id`, `serie` | — |
 
 ---
 

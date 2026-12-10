@@ -435,7 +435,7 @@ async fn finalizar_comanda_aberta() {
     let uri = format!("/v1/vendas/{id}/finalizar");
     let (status, e) = l.api.post(&uri, json!({ "emitir": "nfe" })).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(campos(&e), ["emitir"]);
+    assert_eq!(campos(&e), ["destinatario"]);
     let (status, r) = l.api.post(&uri, json!({})).await;
     assert_eq!(status, StatusCode::CREATED, "{r}");
     assert_eq!(r["nota"]["situacao"], "autorizada");
