@@ -18,3 +18,12 @@ Este arquivo e `.claude/rules/*.md` são a memória do projeto para o Claude Cod
   - `cargo test`
 - Dependência só entra no `Cargo.toml` na etapa que a usa (o cargo avisa dependência sem uso).
 - Identificadores, mensagens e documentação em português, como na DFe-Lib.
+
+## Banco e release
+
+- **Enquanto o usuário não avisar que entrou em produção**, mudança no banco vai direto nas migrações existentes (0001 a 0006), sem criar a 0007.
+- Depois de mexer em `migrations/` ou `dados/`, e no fim de cada etapa, rodar `powershell -ExecutionPolicy Bypass -File scripts/gerar-release.ps1`. Ele gera o executável e deixa em dia:
+  - `target/banco-inicial.db` (nunca na raiz do projeto);
+  - `target/release/banco-inicial.db`;
+  - `target/release/storage/db/banco.db`, o banco de teste. Se as migrações mudaram, ele é recriado vazio, e o anterior fica como `banco-antigo.db`.
+- Informar o tamanho do executável ao usuário.

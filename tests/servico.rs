@@ -138,6 +138,33 @@ fn recusa_pasta_de_outros_programas() {
 }
 
 #[test]
+fn recusa_banco_que_nao_serve() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let config = comum::config(dir.path(), &[]);
+    let erro = servico::conferir_banco(&config).unwrap_err().to_string();
+    assert!(erro.contains("preparar-banco"), "{erro}");
+
+    runtime.block_on(async {
+        let pool = dfe_api::db::criar(&config.banco).await.unwrap();
+        dfe_api::db::migrar(&pool).await.unwrap();
+        pool.close().await;
+    });
+    servico::conferir_banco(&config).unwrap();
+
+    runtime.block_on(async {
+        let pool = dfe_api::db::abrir(&config.banco).await.unwrap();
+        sqlx::query("UPDATE _sqlx_migrations SET checksum = x'01' WHERE version = 1")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+    });
+    let erro = servico::conferir_banco(&config).unwrap_err().to_string();
+    assert!(erro.contains("outra versão da migração 1"), "{erro}");
+}
+
+#[test]
 fn inicia_com_a_maquina_e_reinicia_ao_falhar() {
     let info = servico::descricao(Path::new(r"C:\Program Files\dfe-api\dfe-api.exe"));
     assert_eq!(info.start_type, ServiceStartType::AutoStart);

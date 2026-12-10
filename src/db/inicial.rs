@@ -196,12 +196,9 @@ async fn preparar_em(
 pub async fn garantir(banco: &Path, inicial: &Path) -> Result<SqlitePool, ErroInicial> {
     if !banco.exists() {
         if !inicial.is_file() {
-            return Err(ErroInicial::SemBanco {
-                banco: banco.display().to_string(),
-                inicial: inicial.display().to_string(),
-            });
+            return Err(sem_banco(banco, inicial));
         }
-        verificar(inicial).await?;
+        conferir_inicial(inicial).await?;
         copiar_atomico(inicial, banco)?;
         tracing::info!(
             banco = %banco.display(),
@@ -210,8 +207,90 @@ pub async fn garantir(banco: &Path, inicial: &Path) -> Result<SqlitePool, ErroIn
         );
     }
     let pool = abrir(banco).await?;
+    if let Err(erro) = conferir_existente(&pool, banco).await {
+        pool.close().await;
+        return Err(erro);
+    }
     migrar(&pool).await?;
     Ok(pool)
+}
+
+/// Confere, sem mudar nada, se [`garantir`] vai dar certo.
+pub async fn conferir(banco: &Path, inicial: &Path) -> Result<(), ErroInicial> {
+    if banco.exists() {
+        let pool = abrir(banco).await?;
+        let resultado = conferir_existente(&pool, banco).await;
+        pool.close().await;
+        return resultado;
+    }
+    if !inicial.is_file() {
+        return Err(sem_banco(banco, inicial));
+    }
+    conferir_inicial(inicial).await
+}
+
+fn sem_banco(banco: &Path, inicial: &Path) -> ErroInicial {
+    ErroInicial::SemBanco {
+        banco: banco.display().to_string(),
+        inicial: inicial.display().to_string(),
+    }
+}
+
+/// Diz o que fazer com um arquivo incompatível.
+fn com_conselho(erro: ErroInicial, conselho: &str) -> ErroInicial {
+    match erro {
+        ErroInicial::Incompativel(m) => ErroInicial::Incompativel(format!("{m}. {conselho}")),
+        outro => outro,
+    }
+}
+
+async fn conferir_inicial(inicial: &Path) -> Result<(), ErroInicial> {
+    verificar(inicial).await.map_err(|e| {
+        com_conselho(
+            e,
+            "Use o banco inicial que veio com este executável ou gere outro com \
+             `dfe-api preparar-banco`",
+        )
+    })
+}
+
+async fn conferir_existente(pool: &SqlitePool, banco: &Path) -> Result<(), ErroInicial> {
+    if versao(pool).await?.is_none() {
+        return Ok(());
+    }
+    let aplicadas = sqlx::query_as(APLICADAS).fetch_all(pool).await?;
+    conferir_migracoes(&banco.display().to_string(), aplicadas).map_err(|e| {
+        com_conselho(
+            e,
+            "Para manter os dados, use a versão do dfe-api que o criou; para começar com um \
+             banco novo, renomeie esse arquivo e inicie o dfe-api de novo",
+        )
+    })
+}
+
+/// Migrações aplicadas num banco.
+const APLICADAS: &str = "SELECT version, checksum FROM _sqlx_migrations WHERE success = 1";
+
+/// Todas as migrações aplicadas existem neste binário, com o mesmo conteúdo?
+fn conferir_migracoes(nome: &str, aplicadas: Vec<(i64, Vec<u8>)>) -> Result<(), ErroInicial> {
+    for (versao, checksum) in aplicadas {
+        match MIGRACOES.iter().find(|m| m.version == versao) {
+            None => {
+                return Err(ErroInicial::Incompativel(format!(
+                    "{nome} é de uma versão mais nova do dfe-api: tem a migração {versao}, que \
+                     este executável não conhece"
+                )));
+            }
+            Some(m) if m.checksum.as_ref() != checksum.as_slice() => {
+                return Err(ErroInicial::Incompativel(format!(
+                    "{nome} foi criado com outra versão da migração {versao} ({})",
+                    m.description
+                )));
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(())
 }
 
 /// Confere se um banco inicial ou pacote serve para este binário: arquivo íntegro
@@ -232,29 +311,11 @@ pub async fn verificar(caminho: &Path) -> Result<(), ErroInicial> {
         if checagem != "ok" {
             return Err(ErroInicial::Danificado(nome.clone(), checagem));
         }
-        let aplicadas: Vec<(i64, Vec<u8>)> =
-            sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations WHERE success = 1")
-                .fetch_all(&mut conexao)
-                .await
-                .map_err(|_| {
-                    ErroInicial::Incompativel(format!("{nome} não é um banco da DFe-API"))
-                })?;
-        for (versao, checksum) in aplicadas {
-            match MIGRACOES.iter().find(|m| m.version == versao) {
-                None => {
-                    return Err(ErroInicial::Incompativel(format!(
-                        "{nome} tem a migração {versao}, que este binário não conhece (o arquivo é de uma versão mais nova)"
-                    )));
-                }
-                Some(m) if m.checksum.as_ref() != checksum.as_slice() => {
-                    return Err(ErroInicial::Incompativel(format!(
-                        "a migração {versao} de {nome} difere da deste binário"
-                    )));
-                }
-                Some(_) => {}
-            }
-        }
-        Ok(())
+        let aplicadas = sqlx::query_as(APLICADAS)
+            .fetch_all(&mut conexao)
+            .await
+            .map_err(|_| ErroInicial::Incompativel(format!("{nome} não é um banco da DFe-API")))?;
+        conferir_migracoes(&nome, aplicadas)
     }
     .await;
     conexao.close().await?;

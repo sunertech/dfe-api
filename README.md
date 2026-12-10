@@ -13,6 +13,7 @@ dfe-api servir             # sobe a API (na 1ª vez copia o banco inicial para D
 dfe-api migrar             # aplica migrações pendentes e sai
 dfe-api importar ibpt TabelaIBPTaxSP26.2.D.csv   # importa uma tabela de referência
 dfe-api atualizar-referencia banco-inicial.db    # troca as tabelas com versão diferente
+dfe-api conferir-banco banco.db   # diz se o banco serve para este executável
 dfe-api instalar-servico   # instala e inicia o serviço do Windows (como administrador)
 dfe-api desinstalar-servico   # para e remove o serviço, sem apagar os dados
 ```
@@ -40,4 +41,10 @@ Para atualizar a versão: `sc stop dfe-api`, troque o `dfe-api.exe` e `sc start 
 cargo fmt
 cargo clippy --all-targets -- -D warnings
 cargo test
+```
+
+O script abaixo gera o executável release e deixa em dia as cópias do banco em `target/`:
+
+```sh
+powershell -ExecutionPolicy Bypass -File scripts/gerar-release.ps1
 ```

@@ -98,7 +98,7 @@ DFe-API/
 ├── src/
 │   ├── main.rs                     # CLI (clap): servir | migrar | preparar-banco | atualizar-referencia <arquivo.db>
 │   │                               #      | gerar-token | gerar-chave | importar <tabela> <arquivo>
-│   │                               #      | instalar-servico | desinstalar-servico
+│   │                               #      | conferir-banco <arquivo.db> | instalar-servico | desinstalar-servico
 │   ├── lib.rs                      # módulos da aplicação (os testes de integração usam a biblioteca)
 │   ├── servidor.rs                 # banco + rotas + workers, da subida à parada
 │   ├── servico.rs                  # serviço do Windows: instalação, acessos e execução
@@ -176,6 +176,7 @@ DFe-API/
 │       ├── eventos.rs
 │       ├── tarefas.rs
 │       └── relatorios.rs
+├── scripts/gerar-release.ps1       # executável release + cópias do banco em target/
 ├── tests/
 │   ├── comum/                      # app com SQLite temporário; sefaz.rs = ClienteHttp falso (SEFAZ simulada)
 │   ├── autenticacao.rs
@@ -357,7 +358,8 @@ O arquivo só tem dados de referência: nenhum emitente, segredo ou venda. Fica 
 
 - Se `DFE_BANCO` não existe, confere o banco inicial (`PRAGMA quick_check` e migrações conhecidas com o mesmo checksum), copia para um arquivo temporário, força a gravação em disco e renomeia (cópia atômica). Depois, o `sqlx migrate` aplica só as migrações mais novas que o banco inicial.
 - Se o banco inicial tiver uma migração que o binário não conhece (ou com checksum diferente), o serviço não sobe.
-- Um banco existente **nunca** é sobrescrito.
+- Um banco existente **nunca** é sobrescrito. Se ele foi criado com outra versão das migrações, o serviço não sobe, e a mensagem diz qual arquivo é e como resolver.
+- `dfe-api conferir-banco <arquivo.db>` faz a mesma conferência sem subir o serviço (código de saída 2 = outra versão).
 - Sem banco e sem banco inicial, o serviço não sobe e diz qual arquivo falta.
 
 **Atualização da referência numa instalação existente:** o mesmo arquivo serve de pacote.
@@ -427,6 +429,7 @@ Desligamento gracioso: termina a tarefa em andamento e grava o estado antes de s
 - **Conta:** `NT SERVICE\dfe-api`, conta virtual sem senha e sem privilégios de administrador.
 - **Acessos:** `.env` e `storage/` deixam de herdar os da pasta de cima e ficam só com o sistema, os administradores (tudo) e o serviço (ler o `.env`, alterar o `storage/`). O `DFE_STORAGE` precisa ser uma pasta só do dfe-api: raiz de disco ou pasta que contenha o executável, o Windows ou o perfil do usuário é recusada. Banco, backups e logs configurados fora do `storage/` só ganham o acesso do serviço, com um aviso.
 - **Parada:** `sc stop dfe-api` ou o desligamento da máquina fazem o desligamento gracioso.
+- **Conferência:** antes de registrar o serviço, confere o `.env`, a pasta `storage/` e se o banco (ou o banco inicial) serve para o executável. Se algo não serve, recusa sem instalar.
 - **Remoção:** `dfe-api desinstalar-servico` para e remove o serviço; o `.env` e os dados ficam.
 
 ---

@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use dfe_api::config::Config;
-use dfe_api::db::inicial::{self, ler_arquivos};
+use dfe_api::db::inicial::{self, ErroInicial, ler_arquivos};
 use dfe_api::db::referencia::{self, ErroImportacao, Opcoes, Tabela};
 use dfe_api::seguranca::{cripto, token};
 #[cfg(windows)]
@@ -37,6 +37,12 @@ enum Comando {
         /// Substitui a saída se ela existir.
         #[arg(long)]
         substituir: bool,
+    },
+    /// Confere se um banco serve para este executável (código de saída 2 = foi criado por outra
+    /// versão).
+    ConferirBanco {
+        /// Arquivo .db.
+        arquivo: PathBuf,
     },
     /// Atualiza as tabelas de referência do DFE_BANCO a partir de um banco inicial mais novo.
     AtualizarReferencia {
@@ -90,6 +96,7 @@ fn main() -> ExitCode {
             saida,
             substituir,
         } => preparar_banco(&dados, &saida, substituir),
+        Comando::ConferirBanco { arquivo } => return conferir_banco(&arquivo),
         Comando::AtualizarReferencia { pacote } => atualizar_referencia(&pacote),
         Comando::Importar {
             tabela,
@@ -230,6 +237,27 @@ fn preparar_banco(
         );
         Ok(())
     })
+}
+
+fn conferir_banco(arquivo: &Path) -> ExitCode {
+    let resultado = runtime().map(|r| r.block_on(inicial::verificar(arquivo)));
+    match resultado {
+        Ok(Ok(())) => {
+            println!("{}: serve para este executável", arquivo.display());
+            ExitCode::SUCCESS
+        }
+        Ok(Err(erro)) => {
+            eprintln!("erro: {erro}");
+            match erro {
+                ErroInicial::Incompativel(_) => ExitCode::from(2),
+                _ => ExitCode::FAILURE,
+            }
+        }
+        Err(erro) => {
+            eprintln!("erro: {erro}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn atualizar_referencia(pacote: &Path) -> Result<(), Box<dyn std::error::Error>> {

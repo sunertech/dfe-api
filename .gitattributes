@@ -2,3 +2,5 @@
 # do SHA-256 do conteúdo), sem conversão de fim de linha.
 dados/** -text
 tests/recursos/** -text
+# O checksum das migrações vai no binário e em cada banco: precisa ser igual em toda máquina.
+migrations/** text eol=lf

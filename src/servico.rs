@@ -23,6 +23,7 @@ use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 use windows_service::{define_windows_service, service_dispatcher};
 
 use crate::config::Config;
+use crate::db::inicial;
 use crate::{logs, servidor};
 
 /// Nome do serviço.
@@ -171,6 +172,7 @@ pub fn instalar(iniciar: bool) -> Result<Vec<String>, ErroServico> {
     let exe = std::env::current_exe().map_err(|e| outro("executável", e))?;
     // Tudo o que pode dar errado sem ter mudado nada vem antes.
     conferir(&config)?;
+    conferir_banco(&config)?;
     let gerente = ServiceManager::local_computer(
         None::<&str>,
         ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE,
@@ -327,6 +329,16 @@ pub fn conferir(config: &Config) -> Result<(), ErroServico> {
         )));
     }
     Ok(())
+}
+
+/// Confere se o serviço vai conseguir abrir o banco, ou criá-lo do banco inicial.
+pub fn conferir_banco(config: &Config) -> Result<(), ErroServico> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| ErroServico::Outro(e.to_string()))?
+        .block_on(inicial::conferir(&config.banco, &config.banco_inicial))
+        .map_err(|e| ErroServico::Outro(e.to_string()))
 }
 
 /// Deixa o `.env` e o `storage/` só para o serviço (`conta`), o sistema e os administradores.

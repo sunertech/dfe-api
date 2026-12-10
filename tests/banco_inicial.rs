@@ -248,7 +248,91 @@ async fn banco_inicial_mais_novo_ou_diferente_e_recusado() {
         .unwrap();
     pool.close().await;
     let erro = inicial::garantir(&banco, &modelo).await.unwrap_err();
-    assert!(erro.to_string().contains("difere"), "{erro}");
+    let erro = erro.to_string();
+    assert!(
+        erro.contains("outra versão da migração 3 (cadastros)"),
+        "{erro}"
+    );
+    assert!(erro.contains("preparar-banco"), "{erro}");
+}
+
+#[tokio::test]
+async fn banco_de_outra_versao_nao_sobe_e_fica_como_estava() {
+    let dir = tempfile::tempdir().unwrap();
+    let modelo = preparar_fixtures(dir.path()).await;
+    let banco = dir.path().join("banco.db");
+    // Sem banco, confere o banco inicial; sem nenhum dos dois, recusa.
+    inicial::conferir(&banco, &modelo).await.unwrap();
+    assert!(!banco.exists());
+    let erro = inicial::conferir(&banco, &dir.path().join("outro.db")).await;
+    assert!(
+        matches!(erro, Err(ErroInicial::SemBanco { .. })),
+        "{erro:?}"
+    );
+
+    inicial::garantir(&banco, &modelo)
+        .await
+        .unwrap()
+        .close()
+        .await;
+    inicial::conferir(&banco, &modelo).await.unwrap();
+    for (mudanca, esperado) in [
+        (
+            "UPDATE _sqlx_migrations SET checksum = x'01' WHERE version = 1",
+            "outra versão da migração 1 (referencia)",
+        ),
+        (
+            "UPDATE _sqlx_migrations SET version = 999 WHERE version = 1",
+            "versão mais nova do dfe-api",
+        ),
+    ] {
+        let pool = db::abrir(&banco).await.unwrap();
+        sqlx::query(mudanca).execute(&pool).await.unwrap();
+        pool.close().await;
+        let antes = std::fs::read(&banco).unwrap();
+        for erro in [
+            inicial::conferir(&banco, &modelo).await.unwrap_err(),
+            inicial::garantir(&banco, &modelo).await.unwrap_err(),
+        ] {
+            assert!(matches!(erro, ErroInicial::Incompativel(_)), "{erro:?}");
+            let erro = erro.to_string();
+            assert!(erro.contains(esperado), "{erro}");
+            assert!(
+                erro.contains("banco.db") && erro.contains("renomeie"),
+                "{erro}"
+            );
+        }
+        // Abrir o banco só atualiza os contadores do cabeçalho (100 bytes).
+        let depois = std::fs::read(&banco).unwrap();
+        assert!(depois[100..] == antes[100..], "o banco mudou");
+    }
+}
+
+#[tokio::test]
+async fn comando_conferir_banco() {
+    let dir = tempfile::tempdir().unwrap();
+    let modelo = preparar_fixtures(dir.path()).await;
+    let conferir = |arquivo: &Path| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_dfe-api"))
+            .arg("conferir-banco")
+            .arg(arquivo)
+            .output()
+            .unwrap()
+            .status
+            .code()
+    };
+    assert_eq!(conferir(&modelo), Some(0));
+    assert_eq!(conferir(&dir.path().join("ausente.db")), Some(1));
+    let danificado = dir.path().join("danificado.db");
+    std::fs::write(&danificado, "isto não é um banco").unwrap();
+    assert_eq!(conferir(&danificado), Some(1));
+    let pool = db::abrir(&modelo).await.unwrap();
+    sqlx::query("UPDATE _sqlx_migrations SET checksum = x'01' WHERE version = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    assert_eq!(conferir(&modelo), Some(2));
 }
 
 #[tokio::test]
