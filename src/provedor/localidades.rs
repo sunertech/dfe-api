@@ -3,10 +3,11 @@
 use async_trait::async_trait;
 use dfe::comum::{CodigoIbge, Municipio, Pais, Uf};
 use dfe::provedor::{ErroProvedor, Localidades, UfInfo};
+use sqlx::AssertSqlSafe;
 
 use super::cache::{Chave, Valor};
 use super::{ProvedorSqlite, indisponivel, orgao_do_texto, trocado};
-use crate::texto::normalizar_busca;
+use crate::texto::normalizar_nome;
 
 /// Colunas lidas de um município (com a sigla da UF).
 type LinhaMunicipio = (u32, String, String);
@@ -18,6 +19,25 @@ fn montar_municipio((codigo, nome, sigla): LinhaMunicipio) -> Result<Municipio, 
         uf: sigla.parse().map_err(|e| invalido(&e))?,
         nome: nome.clone(),
     })
+}
+
+/// `nome_busca` sem espaço, hífen e apóstrofo, como [`normalizar_nome`] deixa o nome pedido.
+const NOME_COMPARADO: &str = "replace(replace(replace(m.nome_busca, ' ', ''), '-', ''), '''', '')";
+
+impl ProvedorSqlite {
+    /// Municípios com o nome, em qualquer UF.
+    pub async fn municipios_com_nome(&self, nome: &str) -> Result<Vec<Municipio>, ErroProvedor> {
+        let linhas: Vec<LinhaMunicipio> = sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT m.codigo, m.nome, u.sigla FROM municipios m
+             JOIN ufs u ON u.codigo = m.uf_codigo
+             WHERE {NOME_COMPARADO} = ? ORDER BY u.sigla"
+        )))
+        .bind(normalizar_nome(nome))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(indisponivel)?;
+        linhas.into_iter().map(montar_municipio).collect()
+    }
 }
 
 #[async_trait]
@@ -82,15 +102,15 @@ impl Localidades for ProvedorSqlite {
     }
 
     async fn buscar_municipio(&self, nome: &str, uf: Uf) -> Result<Municipio, ErroProvedor> {
-        let busca = normalizar_busca(nome);
+        let busca = normalizar_nome(nome);
         let valor = self
             .cache
             .obter(Chave::BuscaMunicipio(uf, busca.clone()), async {
-                let linha: Option<LinhaMunicipio> = sqlx::query_as(
+                let linha: Option<LinhaMunicipio> = sqlx::query_as(AssertSqlSafe(format!(
                     "SELECT m.codigo, m.nome, u.sigla FROM municipios m
                      JOIN ufs u ON u.codigo = m.uf_codigo
-                     WHERE u.sigla = ? AND m.nome_busca = ?",
-                )
+                     WHERE u.sigla = ? AND {NOME_COMPARADO} = ?"
+                )))
                 .bind(uf.sigla())
                 .bind(&busca)
                 .fetch_optional(&self.pool)

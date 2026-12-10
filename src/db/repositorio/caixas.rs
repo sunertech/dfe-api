@@ -2,11 +2,11 @@
 
 use dfe::comum::Cnpj;
 use dfe::entidade::{Bandeira, FormaPagamento as Meio};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use sqlx::FromRow;
 
 use super::cadastro::{Cadastro, Ciclo, colunas, procurar};
-use super::emitentes::{Emitente, Serie, serie};
+use super::emitentes::{Emitente, Serie, do_pedido, serie};
 use super::validacao::Erros;
 use crate::db::tipos::Modelo;
 use crate::erro::ErroApi;
@@ -22,7 +22,8 @@ fn verdadeiro() -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 #[serde(deny_unknown_fields)]
 pub struct Caixa {
-    /// Emitente.
+    /// Emitente. No pedido, sem ele (`0`), vale o único ativo.
+    #[serde(default, deserialize_with = "id_ou_zero")]
     pub emitente_id: i64,
     /// Descrição.
     pub descricao: String,
@@ -45,6 +46,11 @@ pub struct Caixa {
 
 fn colunas_padrao() -> i64 {
     48
+}
+
+/// Id que pode faltar ou vir `null`.
+fn id_ou_zero<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    Option::deserialize(d).map(Option::unwrap_or_default)
 }
 
 impl Cadastro for Caixa {
@@ -74,7 +80,9 @@ impl Cadastro for Caixa {
             "cupom_colunas_condensado",
             self.cupom_colunas_condensado,
         );
-        if procurar::<Emitente>(&estado.pool, self.emitente_id)
+        if self.emitente_id == 0 {
+            self.emitente_id = do_pedido(&estado.pool, None).await?.id;
+        } else if procurar::<Emitente>(&estado.pool, self.emitente_id)
             .await?
             .is_none()
         {

@@ -119,7 +119,7 @@ Idempotency-Key: pedido-780
 | `cliente_id` ou `tomador` | inteiro ou objeto | não | `tomador`: `{documento, nome, im?, email?, telefone?, endereco?}`. O `endereco` precisa de `cep` |
 | `valor`, `descricao`, `iss_aliquota`, `iss_retido` | | não | Os do serviço |
 | `competencia` | texto | não | Hoje (`2026-12-09`) |
-| `municipio_prestacao` | inteiro | não | O do emitente |
+| `municipio_prestacao` | inteiro | não | Código do IBGE. O do emitente |
 | `desconto_incondicionado`, `desconto_condicionado` | texto | não | |
 | `tributacao_iss` | inteiro | não | `1`, tributável |
 | `regime_especial` | inteiro | não | `0`, nenhum |

@@ -198,7 +198,7 @@ pub fn emitente() -> Value {
         "logradouro": "Rua das Flores",
         "numero": "100",
         "bairro": "Centro",
-        "municipio_codigo": 4118402,
+        "municipio": "Paranavaí",
         "cep": "87.701-000",
         "telefone": "(44) 3322-0000"
     })

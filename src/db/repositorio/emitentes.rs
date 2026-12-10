@@ -2,12 +2,12 @@
 
 use chrono::{DateTime, Utc};
 use dfe::assinatura::Certificado;
-use dfe::comum::{CodigoIbge, Documento, Municipio, ie_valida};
-use dfe::provedor::{ErroProvedor, Localidades};
+use dfe::comum::{Documento, Municipio, ie_valida};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqlitePool};
 
 use super::cadastro::{Cadastro, Ciclo, Registro, buscar, colunas};
+use super::municipios;
 use super::validacao::{Erros, so_digitos};
 use crate::db::tipos::{Ambiente, Modelo, Regime};
 use crate::erro::ErroApi;
@@ -69,7 +69,16 @@ pub struct Emitente {
     pub complemento: Option<String>,
     /// Bairro.
     pub bairro: String,
-    /// Código IBGE do município.
+    /// Nome do município (só no pedido).
+    #[serde(default, skip_serializing)]
+    #[sqlx(skip)]
+    pub municipio: Option<String>,
+    /// UF (só no pedido; sem ela, vale a do CEP).
+    #[serde(default, skip_serializing)]
+    #[sqlx(skip)]
+    pub uf: Option<String>,
+    /// Código IBGE do município, achado pelo nome.
+    #[serde(skip)]
     pub municipio_codigo: i64,
     /// CEP.
     pub cep: String,
@@ -93,17 +102,7 @@ pub struct Emitente {
 impl Emitente {
     /// Município (com a UF) pela tabela do IBGE.
     pub async fn municipio(&self, estado: &Estado) -> Result<Municipio, ErroApi> {
-        let invalido = |m: String| ErroApi::campo("municipio_codigo", m);
-        let codigo = u32::try_from(self.municipio_codigo)
-            .ok()
-            .and_then(|c| CodigoIbge::new(c).ok())
-            .filter(|c| c.municipio())
-            .ok_or_else(|| invalido("código IBGE de 7 dígitos".into()))?;
-        match estado.provedor.municipio(codigo).await {
-            Ok(m) => Ok(m),
-            Err(ErroProvedor::NaoEncontrado(_)) => Err(invalido(format!("{codigo} não existe"))),
-            Err(e) => Err(ErroApi::Interno(e.to_string())),
-        }
+        municipios::por_codigo(estado, self.municipio_codigo).await
     }
 
     /// UF do emitente.
@@ -143,6 +142,10 @@ impl Cadastro for Emitente {
     );
 
     async fn validar(&mut self, estado: &Estado, id: Option<i64>) -> Result<(), ErroApi> {
+        let atual: Option<Registro<Self>> = match id {
+            Some(id) => Some(buscar(&estado.pool, id).await?),
+            None => None,
+        };
         let mut e = Erros::new();
         if let Some(d) = e.conferir("documento", Documento::analisar(&self.documento)) {
             self.documento = d.como_str().to_string();
@@ -169,25 +172,24 @@ impl Cadastro for Emitente {
         if self.ie != "ISENTO" {
             self.ie = so_digitos(&self.ie);
         }
-        match self.municipio(estado).await {
-            Ok(m) => {
-                e.conferir("ie", ie_valida(&self.ie, m.uf));
-            }
-            Err(ErroApi::Validacao { erros, .. }) => {
-                for erro in erros {
-                    e.anotar(erro.campo, erro.mensagem);
-                }
-            }
-            Err(outro) => return Err(outro),
+        let informado = municipios::Informado {
+            nome: self.municipio.as_deref(),
+            uf: self.uf.as_deref(),
+            cep: Some(&self.cep),
+            gravado: atual.as_ref().map_or(0, |a| a.dados.municipio_codigo),
+        };
+        if let Some(m) = municipios::conferir(estado, &mut e, informado).await? {
+            self.municipio_codigo = municipios::codigo(&m)?;
+            e.conferir("ie", ie_valida(&self.ie, m.uf));
         }
         e.concluir()?;
-        if let Some(id) = id {
-            let atual: Registro<Self> = buscar(&estado.pool, id).await?;
-            if atual.dados.documento != self.documento && tem_notas(&estado.pool, id).await? {
-                return Err(ErroApi::Conflito(
-                    "o documento de um emitente com notas não muda; cadastre outro emitente".into(),
-                ));
-            }
+        if let Some(atual) = atual
+            && atual.dados.documento != self.documento
+            && tem_notas(&estado.pool, atual.id).await?
+        {
+            return Err(ErroApi::Conflito(
+                "o documento de um emitente com notas não muda; cadastre outro emitente".into(),
+            ));
         }
         Ok(())
     }

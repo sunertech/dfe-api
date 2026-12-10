@@ -8,6 +8,7 @@ pub mod contingencias;
 pub mod emitentes;
 pub mod eventos;
 pub mod inutilizacoes;
+pub mod municipios;
 pub mod notas;
 pub mod perfis;
 pub mod produtos;

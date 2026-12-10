@@ -39,7 +39,7 @@ fn pedido(servico: i64) -> Value {
         "tomador": {
             "documento": "529.982.247-25", "nome": "Fulano de Tal",
             "endereco": { "logradouro": "Rua D", "numero": "5", "bairro": "Centro",
-                          "municipio_codigo": 4118402, "cep": "87701-000" }
+                          "municipio": "Paranavaí", "cep": "87701-000" }
         }
     })
 }

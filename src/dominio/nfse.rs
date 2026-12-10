@@ -218,9 +218,8 @@ async fn pessoa(
             x.validar(estado)
                 .await
                 .map_err(|erro| erro.com_prefixo(&campo("endereco.")))?;
-            let municipio = municipio(x.municipio_codigo).ok_or_else(|| {
-                ErroApi::campo(campo("endereco.municipio_codigo"), "código inválido")
-            })?;
+            let municipio = municipio(x.municipio_codigo)
+                .ok_or_else(|| ErroApi::campo(campo("endereco.municipio"), "código inválido"))?;
             let cep = x
                 .cep
                 .ok_or_else(|| ErroApi::campo(campo("endereco.cep"), "obrigatório na NFS-e"))?;

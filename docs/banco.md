@@ -698,7 +698,7 @@ CREATE INDEX alertas_abertos ON alertas (resolvido_em, severidade);
 |---|---|---|---|
 | `Localidades::uf` | `ufs` | `Uf` | código, autorizadores, SVC |
 | `Localidades::municipio` | `municipios` | `Municipio{codigo}` | |
-| `Localidades::buscar_municipio` | `municipios` | `BuscaMunicipio{uf, nome_busca}` | busca por `nome_busca` normalizado |
+| `Localidades::buscar_municipio` | `municipios` | `BuscaMunicipio{uf, nome_busca}` | busca por `nome_busca`, sem espaço, hífen e apóstrofo |
 | `Localidades::pais` | `paises` | `Pais` | |
 | `Webservices::endpoint` | `webservices` (+ `ufs` para resolver o órgão) | `Endpoint{orgao, modelo, ambiente, servico}` | `ConsultaEndpoint` → `UNIQUE` da tabela |
 | `TabelasTributarias::tributos_aproximados` | `ibpt` | `Ibpt{uf, codigo, ex}` | vigência filtrada em memória; exceção da TIPI sem linha própria usa a do NCM |

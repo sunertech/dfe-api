@@ -490,7 +490,7 @@ Tomadas. As pendentes estão em [`decisoes-em-aberto.md`](decisoes-em-aberto.md)
 - **Sem impressão e sem ESC/POS na API:** cupom NFC-e em linhas formatadas (padrão), dados ou PDF 80 mm; DANFE NF-e em PDF.
 - **A1** XML na tabela `xmls` (BLOB gzip, §7.12): transição de estado e XML na mesma transação; backup único.
 - **A2** Valores no SQLite como `INTEGER` com 4 casas implícitas (×10.000).
-- **A3** Esquema multi-emitente desde o início.
+- **A3** Esquema multi-emitente desde o início, por dois casos: **troca de CNPJ** (a nota é do CNPJ que a emitiu, então o documento de um emitente com notas não muda: cadastra-se outro) e **dois CNPJs na mesma máquina** (matriz e filial). Com um só emitente ativo, o `emitente_id` é sempre opcional.
 - **A4** Certificado `.pfx` como BLOB cifrado no banco.
 - **A5** `GET /v1/saude` público, só `{"status":"ok"}`.
 - **A6** `.env` não é recarregado em execução: mudou, reinicia o serviço.
@@ -501,3 +501,4 @@ Tomadas. As pendentes estão em [`decisoes-em-aberto.md`](decisoes-em-aberto.md)
 - **A18** URLs de QR Code e de consulta da NFC-e **por UF**: a DFe-Lib pede `UrlQrCode` e `UrlConsultaChave` com `Orgao::Uf(uf)` do emitente, nunca com o autorizador (as UFs atendidas pela SVRS têm URLs próprias). O banco guarda essas URLs com órgão = sigla da UF. Corrigido na Lib (commit `ab564ad`).
 - **A19** Modelos do cClassTrib **exatos**: `ClassificacaoTributaria::modelos` vazio quer dizer "não vale em NF-e nem NFC-e" (antes era "vale em todos"). Na planilha oficial, 53 dos 142 códigos não valem nesses modelos. O `ProvedorSqlite` converte `cclass_trib.documentos` na lista exata. Corrigido na Lib (commit `ee8a4ee`).
 - **A20** cClassTrib com **duas descrições**: `descricao` = nome curto da planilha (listas e busca) e `descricao_completa` = texto legal com o artigo da LC 214/2025, como no NCM.
+- **A23** Município **pelo nome** nos cadastros (emitente, cliente, destinatário e tomador): o pedido traz `municipio`, e o código IBGE, que o XML exige, é achado pela API. A UF, necessária porque 240 nomes se repetem entre estados, sai do CEP ou do campo opcional `uf`. `municipio_codigo` não é aceito na entrada. `GET /v1/municipios` fica só para autocompletar.

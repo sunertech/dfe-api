@@ -7,7 +7,6 @@ use dfe::entidade::{
     Cobranca, Destinatario, Endereco as EnderecoLib, FinalidadeNota, Intermediador, Local,
     Nota as NotaLib, Pessoa, Referencia, Transporte,
 };
-use dfe::provedor::Localidades;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -20,6 +19,7 @@ use crate::db::repositorio::cadastro::{Cadastro, Registro, buscar, procurar};
 use crate::db::repositorio::caixas::Caixa;
 use crate::db::repositorio::clientes::{self, BRASIL, Cliente, Endereco};
 use crate::db::repositorio::emitentes;
+use crate::db::repositorio::municipios;
 use crate::db::repositorio::validacao::Erros;
 use crate::db::repositorio::vendas::VendaCompleta;
 use crate::db::tipos::{IndicadorIe, Modelo, TipoPessoa};
@@ -212,15 +212,9 @@ async fn destinatario(
     let documento = c
         .documento_fiscal()
         .ok_or_else(|| campo("documento", "obrigatório na NF-e".into()))?;
-    let codigo = u32::try_from(e.municipio_codigo)
-        .ok()
-        .and_then(|m| dfe::comum::CodigoIbge::new(m).ok())
-        .ok_or_else(|| campo("endereco.municipio_codigo", "código inválido".into()))?;
-    let municipio = estado
-        .provedor
-        .municipio(codigo)
+    let municipio = municipios::por_codigo(estado, e.municipio_codigo)
         .await
-        .map_err(|erro| campo("endereco.municipio_codigo", erro.to_string()))?;
+        .map_err(|erro| erro.com_prefixo(&format!("{prefixo}endereco.")))?;
     clientes::conferir_ie(c, municipio.uf).map_err(|m| campo("ie", m))?;
     let pais = if e.pais_codigo == BRASIL {
         Pais::brasil()

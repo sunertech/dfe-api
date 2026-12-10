@@ -28,7 +28,7 @@ POST /v1/emitentes
   "logradouro": "Rua das Flores",
   "numero": "100",
   "bairro": "Centro",
-  "municipio_codigo": 4118402,
+  "municipio": "Paranavaí",
   "cep": "87701-000"
 }
 ```
@@ -42,14 +42,15 @@ POST /v1/emitentes
 | `regime` | texto | sim | `simples`, `simples_excesso`, `normal` ou `mei` |
 | `logradouro`, `numero`, `bairro` | texto | sim | Até 60 caracteres cada |
 | `complemento` | texto | não | |
-| `municipio_codigo` | inteiro | sim | Código IBGE de 7 dígitos. Procure em `GET /v1/municipios?uf=PR&busca=paranavai` |
+| `municipio` | texto | sim | Nome do município, com ou sem acento |
+| `uf` | texto | não | A do CEP |
 | `cep` | texto | sim | 8 dígitos |
 | `ambiente` | texto | não | `homologacao` (padrão, sem valor fiscal) ou `producao` |
 | `qrcode_versao` | inteiro | não | `2` (padrão) ou `3` |
 | `iest`, `im`, `cnae`, `telefone`, `email` | texto | não | |
 | `ativo` | booleano | não | `true` |
 
-Resposta `201`: o emitente, com `id`, `uf`, `municipio` e `csc_configurado`.
+Resposta `201`: o emitente, com `id`, `municipio`, `uf`, `municipio_codigo` (do IBGE) e `csc_configurado`.
 
 **Passar para produção:** `PATCH /v1/emitentes/{id}` com `{"ambiente": "producao"}`. O CSC e as séries são de cada ambiente: cadastre os de produção antes.
 
@@ -116,13 +117,13 @@ Outras rotas: `GET /v1/emitentes/{id}/series`, `PATCH /v1/series/{id}` (`proximo
 ```http
 POST /v1/caixas
 
-{ "emitente_id": 1, "descricao": "Caixa 1", "serie_nfce_id": 1 }
+{ "descricao": "Caixa 1", "serie_nfce_id": 1 }
 ```
 
 | Campo | Tipo | Obrigatório | Descrição |
 |---|---|---|---|
-| `emitente_id` | inteiro | sim | |
 | `descricao` | texto | sim | Até 60 caracteres |
+| `emitente_id` | inteiro | não | O único ativo. Obrigatório se há mais de um |
 | `serie_nfce_id`, `serie_nfe_id` | inteiro | não | Séries que o caixa usa |
 | `cupom_colunas` | inteiro | não | Largura do cupom: `48` (80 mm, padrão) ou `32` (58 mm) |
 | `cupom_colunas_condensado` | inteiro | não | Largura na fonte condensada (80 mm: `64`) |

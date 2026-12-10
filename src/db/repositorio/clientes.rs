@@ -1,11 +1,11 @@
 //! Clientes e endereços.
 
-use dfe::comum::{Cnpj, CodigoIbge, Cpf, Documento, IdEstrangeiro, ie_valida};
-use dfe::provedor::{ErroProvedor, Localidades};
+use dfe::comum::{Cnpj, Cpf, Documento, IdEstrangeiro, ie_valida};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, SqlitePool};
+use sqlx::{AssertSqlSafe, FromRow, SqlitePool};
 
 use super::cadastro::{Cadastro, Ciclo, Registro, colunas, inexistente, mesclar};
+use super::municipios;
 use super::validacao::Erros;
 use crate::db::tipos::{IndicadorIe, TipoPessoa};
 use crate::erro::ErroApi;
@@ -175,7 +175,16 @@ pub struct Endereco {
     pub complemento: Option<String>,
     /// Bairro.
     pub bairro: String,
-    /// Código IBGE do município.
+    /// Nome do município (só no pedido).
+    #[serde(default, skip_serializing)]
+    #[sqlx(skip)]
+    pub municipio: Option<String>,
+    /// UF (só no pedido; sem ela, vale a do CEP).
+    #[serde(default, skip_serializing)]
+    #[sqlx(skip)]
+    pub uf: Option<String>,
+    /// Código IBGE do município, achado pelo nome.
+    #[serde(skip)]
     pub municipio_codigo: i64,
     /// Código BACEN do país.
     #[serde(default = "brasil")]
@@ -195,7 +204,27 @@ pub struct EnderecoGravado {
     #[serde(flatten)]
     #[sqlx(flatten)]
     pub dados: Endereco,
+    /// Município.
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    pub municipio: MunicipioGravado,
 }
+
+/// Município de um endereço gravado.
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct MunicipioGravado {
+    /// Nome.
+    pub municipio: String,
+    /// UF.
+    pub uf: String,
+    /// Código IBGE.
+    pub municipio_codigo: i64,
+}
+
+/// Endereço com o nome do município.
+const SELECT_ENDERECO: &str = "SELECT e.*, m.nome AS municipio, u.sigla AS uf FROM enderecos e
+     JOIN municipios m ON m.codigo = e.municipio_codigo
+     JOIN ufs u ON u.codigo = m.uf_codigo";
 
 impl Endereco {
     /// Normaliza e confere.
@@ -206,19 +235,14 @@ impl Endereco {
         e.opcional("complemento", &mut self.complemento, 60);
         e.texto("bairro", &mut self.bairro, 60);
         e.digitos("cep", &mut self.cep, &[8]);
-        let codigo = u32::try_from(self.municipio_codigo)
-            .ok()
-            .and_then(|c| CodigoIbge::new(c).ok())
-            .filter(|c| c.municipio());
-        match codigo {
-            None => e.anotar("municipio_codigo", "código IBGE de 7 dígitos"),
-            Some(c) => match estado.provedor.municipio(c).await {
-                Ok(_) => {}
-                Err(ErroProvedor::NaoEncontrado(_)) => {
-                    e.anotar("municipio_codigo", format!("{c} não existe"));
-                }
-                Err(outro) => return Err(ErroApi::Interno(outro.to_string())),
-            },
+        let informado = municipios::Informado {
+            nome: self.municipio.as_deref(),
+            uf: self.uf.as_deref(),
+            cep: self.cep.as_deref(),
+            gravado: self.municipio_codigo,
+        };
+        if let Some(m) = municipios::conferir(estado, &mut e, informado).await? {
+            self.municipio_codigo = municipios::codigo(&m)?;
         }
         e.existe(
             &estado.pool,
@@ -237,21 +261,23 @@ pub async fn enderecos(
     pool: &SqlitePool,
     cliente_id: i64,
 ) -> Result<Vec<EnderecoGravado>, ErroApi> {
-    Ok(
-        sqlx::query_as("SELECT * FROM enderecos WHERE cliente_id = ? ORDER BY principal DESC, id")
-            .bind(cliente_id)
-            .fetch_all(pool)
-            .await?,
-    )
+    Ok(sqlx::query_as(AssertSqlSafe(format!(
+        "{SELECT_ENDERECO} WHERE e.cliente_id = ? ORDER BY e.principal DESC, e.id"
+    )))
+    .bind(cliente_id)
+    .fetch_all(pool)
+    .await?)
 }
 
 async fn endereco(pool: &SqlitePool, cliente_id: i64, id: i64) -> Result<EnderecoGravado, ErroApi> {
-    sqlx::query_as("SELECT * FROM enderecos WHERE id = ? AND cliente_id = ?")
-        .bind(id)
-        .bind(cliente_id)
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(|| inexistente("endereço", id))
+    sqlx::query_as(AssertSqlSafe(format!(
+        "{SELECT_ENDERECO} WHERE e.id = ? AND e.cliente_id = ?"
+    )))
+    .bind(id)
+    .bind(cliente_id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| inexistente("endereço", id))
 }
 
 /// Grava (cria com `id` = `None`). O primeiro endereço do cliente é sempre o principal.
@@ -282,15 +308,15 @@ async fn gravar_endereco(
         None => {
             "INSERT INTO enderecos (principal, cep, logradouro, numero, complemento, bairro,
                  municipio_codigo, pais_codigo, cliente_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *"
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id"
         }
         Some(_) => {
             "UPDATE enderecos SET principal = ?, cep = ?, logradouro = ?, numero = ?,
                  complemento = ?, bairro = ?, municipio_codigo = ?, pais_codigo = ?
-             WHERE cliente_id = ? AND id = ? RETURNING *"
+             WHERE cliente_id = ? AND id = ? RETURNING id"
         }
     };
-    let mut q = sqlx::query_as(sql)
+    let mut q = sqlx::query_scalar(sql)
         .bind(dados.principal)
         .bind(&dados.cep)
         .bind(&dados.logradouro)
@@ -303,9 +329,9 @@ async fn gravar_endereco(
     if let Some(id) = id {
         q = q.bind(id);
     }
-    let gravado = q.fetch_one(&mut *tx).await?;
+    let id: i64 = q.fetch_one(&mut *tx).await?;
     tx.commit().await?;
-    Ok(gravado)
+    endereco(&estado.pool, cliente_id, id).await
 }
 
 /// Cria um endereço.
@@ -329,8 +355,14 @@ pub async fn alterar_endereco(
     mesclar(&mut json, alteracoes);
     if let Some(objeto) = json.as_object_mut() {
         objeto.remove("id");
+        // O cliente pode devolver o registro inteiro: quem vale é o nome.
+        if objeto.contains_key("municipio") {
+            objeto.remove("municipio_codigo");
+        }
     }
-    gravar_endereco(estado, cliente_id, Some(id), de_json(json)?).await
+    let mut dados: Endereco = de_json(json)?;
+    dados.municipio_codigo = atual.dados.municipio_codigo;
+    gravar_endereco(estado, cliente_id, Some(id), dados).await
 }
 
 /// Remove um endereço; se era o principal, o mais antigo que sobrar assume.

@@ -34,7 +34,7 @@ async fn loja(dir: &Path) -> (Loja, i64) {
         .criar(
             &format!("/v1/clientes/{cliente}/enderecos"),
             json!({ "logradouro": "Rua B", "numero": "10", "bairro": "Centro",
-                    "municipio_codigo": 4118402, "cep": "87701-000" }),
+                    "municipio": "Paranavaí", "cep": "87701-000" }),
         )
         .await;
     (l, cliente)
@@ -185,7 +185,7 @@ async fn venda_interestadual_a_contribuinte() {
         "documento": "58716523000119", "nome": "Empresa Paulista", "indicador_ie": "contribuinte",
         "ie": ie(Uf::SP),
         "endereco": { "logradouro": "Rua C", "numero": "1", "bairro": "Centro",
-                      "municipio_codigo": 3550308, "cep": "01001000" }
+                      "municipio": "São Paulo", "cep": "01001000" }
     });
     let p = com(
         pedido(&l, 0),
@@ -216,9 +216,9 @@ async fn venda_interestadual_a_contribuinte() {
         assert_eq!(campos(&e), [esperado]);
     }
     let mut ruim = p.clone();
-    ruim["destinatario"]["endereco"]["municipio_codigo"] = json!(1);
+    ruim["destinatario"]["endereco"]["municipio"] = json!("Paranavaí");
     let (_, e) = l.api.post("/v1/nfe", ruim).await;
-    assert_eq!(campos(&e), ["destinatario.endereco.municipio_codigo"]);
+    assert_eq!(campos(&e), ["destinatario.endereco.municipio"], "CEP de SP");
     assert_eq!(proximo(&l).await, 2);
 }
 
@@ -294,7 +294,7 @@ async fn nfe_de_uma_venda() {
     let destinatario = json!({
         "documento": "529.982.247-25", "nome": "Fulano de Tal",
         "endereco": { "logradouro": "Rua D", "numero": "5", "bairro": "Centro",
-                      "municipio_codigo": 4118402 }
+                      "municipio": "Paranavaí" }
     });
     let aberta = l.api.criar("/v1/vendas", l.venda()).await;
     let uri = format!("/v1/vendas/{aberta}/finalizar");

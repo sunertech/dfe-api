@@ -7,9 +7,8 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::cadastros;
-use super::extrair::{Consulta, Corpo, Id};
-use crate::db::repositorio::cadastro::{self, Registro};
+use super::extrair::{Consulta, Corpo, Id, Lista, Paginacao};
+use crate::db::repositorio::cadastro::{self, Filtro, Registro};
 use crate::db::repositorio::emitentes::{
     self, AlteracaoSerie, AutorizadoXml, CertificadoGuardado, Emitente, NovaSerie, Serie,
 };
@@ -24,10 +23,7 @@ const LIMITE_PFX: usize = 1024 * 1024;
 /// Rotas.
 pub fn rotas() -> Router<AppState> {
     Router::new()
-        .route(
-            "/v1/emitentes",
-            get(cadastros::listar::<Emitente>).post(criar),
-        )
+        .route("/v1/emitentes", get(listar).post(criar))
         .route("/v1/emitentes/{id}", get(detalhar).patch(alterar))
         .route("/v1/emitentes/{id}/csc", put(gravar_csc))
         .route(
@@ -47,14 +43,28 @@ pub fn rotas() -> Router<AppState> {
 }
 
 /// Emitente com o município e a situação do CSC (nunca o código).
-async fn completo(estado: &Estado, registro: Registro<Emitente>) -> Result<Json<Value>, ErroApi> {
+async fn completo(estado: &Estado, registro: Registro<Emitente>) -> Result<Value, ErroApi> {
     let municipio = registro.dados.municipio(estado).await.ok();
     let csc = emitentes::csc_configurado(&estado.pool, registro.id).await?;
     let mut corpo = serde_json::to_value(&registro)?;
     corpo["csc_configurado"] = serde_json::to_value(csc)?;
     corpo["municipio"] = json!(municipio.as_ref().map(|m| &m.nome));
     corpo["uf"] = json!(municipio.as_ref().map(|m| m.uf.sigla()));
-    Ok(Json(corpo))
+    corpo["municipio_codigo"] = json!(registro.dados.municipio_codigo);
+    Ok(corpo)
+}
+
+async fn listar(
+    State(estado): State<AppState>,
+    pagina: Paginacao,
+    Consulta(filtro): Consulta<Filtro>,
+) -> Result<Json<Lista<Value>>, ErroApi> {
+    let lista = cadastro::listar(&estado.pool, pagina, &filtro).await?;
+    let mut dados = Vec::with_capacity(lista.dados.len());
+    for registro in lista.dados {
+        dados.push(completo(&estado, registro).await?);
+    }
+    Ok(Json(pagina.lista(dados, lista.total)))
 }
 
 async fn criar(
@@ -62,12 +72,15 @@ async fn criar(
     Corpo(json): Corpo<Value>,
 ) -> Result<(StatusCode, Json<Value>), ErroApi> {
     let registro = cadastro::criar(&estado, json).await?;
-    Ok((StatusCode::CREATED, completo(&estado, registro).await?))
+    Ok((
+        StatusCode::CREATED,
+        Json(completo(&estado, registro).await?),
+    ))
 }
 
 async fn detalhar(State(estado): State<AppState>, Id(id): Id) -> Result<Json<Value>, ErroApi> {
     let registro = cadastro::buscar(&estado.pool, id).await?;
-    completo(&estado, registro).await
+    completo(&estado, registro).await.map(Json)
 }
 
 async fn alterar(
@@ -76,7 +89,7 @@ async fn alterar(
     Corpo(json): Corpo<Value>,
 ) -> Result<Json<Value>, ErroApi> {
     let registro = cadastro::alterar(&estado, id, json).await?;
-    completo(&estado, registro).await
+    completo(&estado, registro).await.map(Json)
 }
 
 async fn emitente(estado: &Estado, id: i64) -> Result<Registro<Emitente>, ErroApi> {

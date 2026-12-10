@@ -47,6 +47,15 @@ pub fn normalizar_busca(texto: &str) -> String {
     saida.trim_end().to_string()
 }
 
+/// Como [`normalizar_busca`], só com letras e números (`Santa Bárbara d'Oeste` →
+/// `santabarbaradoeste`).
+pub fn normalizar_nome(texto: &str) -> String {
+    normalizar_busca(texto)
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+
 /// `dd/mm/aaaa` → `aaaa-mm-dd`.
 pub fn data_brasileira(texto: &str) -> Option<String> {
     NaiveDate::parse_from_str(texto.trim(), "%d/%m/%Y")

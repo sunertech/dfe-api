@@ -57,8 +57,14 @@ async fn aponta_todos_os_campos_invalidos_de_uma_vez() {
     c.sort_unstable();
     assert_eq!(c, ["cep", "documento", "ie", "razao_social"]);
     for (campo, valor, apontado) in [
-        ("municipio_codigo", json!(9999999), "municipio_codigo"),
-        ("municipio_codigo", json!(41), "municipio_codigo"),
+        ("municipio", json!("Paranavaí do Norte"), "municipio"),
+        ("municipio", json!(" "), "municipio"),
+        ("municipio", json!(4118402), "municipio"),
+        ("municipio", Value::Null, "municipio"),
+        ("municipio", json!("São Paulo"), "municipio"),
+        ("uf", json!("SP"), "municipio"),
+        ("uf", json!("XX"), "uf"),
+        ("municipio_codigo", json!(4118402), "municipio_codigo"),
         ("regime", json!("lucro"), "regime"),
         ("qrcode_versao", json!(1), "qrcode_versao"),
         ("senha", json!("x"), "senha"),
@@ -69,6 +75,57 @@ async fn aponta_todos_os_campos_invalidos_de_uma_vez() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{campo}");
         assert_eq!(campos(&corpo), [apontado], "{corpo}");
     }
+}
+
+#[tokio::test]
+async fn municipio_pelo_nome_com_a_uf_do_cep() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = Api::nova(dir.path()).await;
+    api.criar(
+        "/v1/emitentes",
+        com(emitente(), "municipio", json!("  PARANAVAI ")),
+    )
+    .await;
+    let (_, lista) = api.get("/v1/emitentes").await;
+    let e = &lista["dados"][0];
+    assert_eq!(e["municipio"], "Paranavaí");
+    assert_eq!(e["uf"], "PR");
+    assert_eq!(e["municipio_codigo"], 4118402);
+    let uri = format!("/v1/emitentes/{}", e["id"]);
+    // Toledo existe no PR e em MG: o CEP decide.
+    let (status, e) = api
+        .patch(&uri, json!({ "municipio": "toledo", "cep": "85900-000" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{e}");
+    assert_eq!(e["municipio_codigo"], 4127700);
+    // Sem o município, ele não muda, mesmo com outro CEP.
+    let (status, e) = api.patch(&uri, json!({ "cep": "87701-000" })).await;
+    assert_eq!(
+        (status, &e["municipio"]),
+        (StatusCode::OK, &json!("Toledo"))
+    );
+    // O município não existe na UF do CEP.
+    let (status, e) = api.patch(&uri, json!({ "municipio": "Campinas" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        e["erros"][0]["mensagem"],
+        "Campinas não existe em PR (UF do CEP 87701000)"
+    );
+    // A UF do pedido vale mais que a do CEP.
+    let (status, e) = api
+        .patch(
+            &uri,
+            json!({ "municipio": "Campinas", "uf": "sp", "ie": ie(dfe::comum::Uf::SP) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{e}");
+    assert_eq!(
+        (&e["municipio"], &e["uf"]),
+        (&json!("Campinas"), &json!("SP"))
+    );
+    let (status, e) = api.patch(&uri, json!({ "uf": "PR" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(campos(&e), ["municipio"], "a UF sozinha não diz nada");
 }
 
 #[tokio::test]

@@ -14,7 +14,7 @@ fn cliente() -> Value {
 fn endereco() -> Value {
     json!({
         "logradouro": "Rua A", "numero": "1", "bairro": "Centro",
-        "municipio_codigo": 4118402, "cep": "87701-000"
+        "municipio": "Paranavaí", "cep": "87701-000"
     })
 }
 
@@ -119,12 +119,71 @@ async fn um_endereco_principal_por_cliente() {
         .await;
     assert_eq!((status, &a["numero"]), (StatusCode::OK, &json!("9")));
     let mut ruim = endereco();
-    ruim["municipio_codigo"] = 9999999.into();
+    ruim["municipio"] = "Campinas".into();
     let (status, r) = api.post(&uri, ruim).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(campos(&r), ["municipio_codigo"]);
+    assert_eq!(campos(&r), ["municipio"]);
     let (status, _) = api.post("/v1/clientes/99/enderecos", endereco()).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn municipio_do_endereco_pelo_nome() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = Api::nova(dir.path()).await;
+    let id = api.criar("/v1/clientes", cliente()).await;
+    let uri = format!("/v1/clientes/{id}/enderecos");
+    let em = |municipio: &str, trocas: Value| {
+        let mut e = endereco();
+        e["municipio"] = municipio.into();
+        for (campo, valor) in trocas.as_object().unwrap() {
+            e[campo] = valor.clone();
+        }
+        e
+    };
+    // Sem CEP, o nome que só existe numa UF basta; o repetido precisa da UF.
+    for (municipio, trocas, codigo) in [
+        ("paranavai", json!({}), 4118402),
+        ("Paranavaí", json!({ "cep": null }), 4118402),
+        ("Toledo", json!({ "cep": null, "uf": "MG" }), 3169109),
+        ("Toledo", json!({ "cep": "85900-000" }), 4127700),
+        (
+            "santa barbara doeste",
+            json!({ "cep": "13450-000" }),
+            3545803,
+        ),
+        ("Embu Guaçu", json!({ "cep": null }), 3515103),
+    ] {
+        let (status, e) = api.post(&uri, em(municipio, trocas)).await;
+        assert_eq!(status, StatusCode::CREATED, "{municipio}: {e}");
+        assert_eq!(e["municipio_codigo"], codigo, "{e}");
+    }
+    let (_, r) = api.post(&uri, em("Toledo", json!({ "cep": null }))).await;
+    assert_eq!(campos(&r), ["uf"]);
+    assert_eq!(
+        r["erros"][0]["mensagem"],
+        "Toledo existe em MG, PR: informe qual"
+    );
+    let (_, r) = api.post(&uri, em("Nenhures", json!({ "cep": null }))).await;
+    assert_eq!(campos(&r), ["municipio"]);
+    // O nome sai na lista, e o registro inteiro pode voltar no PATCH.
+    let (_, lista) = api.get(&uri).await;
+    let mut inteiro = lista[0].clone();
+    assert_eq!(inteiro["municipio"], "Paranavaí");
+    assert_eq!(inteiro["uf"], "PR");
+    inteiro["numero"] = "77".into();
+    let (status, e) = api
+        .patch(&format!("{uri}/{}", inteiro["id"]), inteiro.clone())
+        .await;
+    assert_eq!((status, &e), (StatusCode::OK, &inteiro));
+    let (status, e) = api
+        .patch(
+            &format!("{uri}/{}", inteiro["id"]),
+            json!({ "municipio": "Curitiba", "cep": "80010-000" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{e}");
+    assert_eq!(e["municipio_codigo"], 4106902);
 }
 
 #[tokio::test]
@@ -421,6 +480,43 @@ async fn caixa_confere_series_e_largura_do_cupom() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{trocas}");
         assert_eq!(campos(&r), [apontado], "{r}");
     }
+}
+
+#[tokio::test]
+async fn caixa_sem_emitente_usa_o_unico_ativo() {
+    let dir = tempfile::tempdir().unwrap();
+    let api = Api::nova(dir.path()).await;
+    let caixa = json!({ "descricao": "Caixa 1" });
+    let (status, _) = api.post("/v1/caixas", caixa.clone()).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "sem emitente");
+    let e = api.emitente().await;
+    let (status, c) = api.post("/v1/caixas", caixa.clone()).await;
+    assert_eq!(
+        (status, &c["emitente_id"]),
+        (StatusCode::CREATED, &json!(e))
+    );
+    let nulo = json!({ "descricao": "Caixa 2", "emitente_id": null });
+    let (status, c) = api.post("/v1/caixas", nulo).await;
+    assert_eq!(
+        (status, &c["emitente_id"]),
+        (StatusCode::CREATED, &json!(e))
+    );
+    // Com dois emitentes, é preciso dizer qual.
+    let mut outro = emitente();
+    outro["documento"] = "58.716.523/0001-19".into();
+    let outro = api.criar("/v1/emitentes", outro).await;
+    let (status, r) = api.post("/v1/caixas", caixa).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(campos(&r), ["emitente_id"]);
+    // E quem já tem emitente fica com ele.
+    let (status, c) = api
+        .patch(
+            &format!("/v1/caixas/{}", c["id"]),
+            json!({ "descricao": "Caixa 3" }),
+        )
+        .await;
+    assert_eq!((status, &c["emitente_id"]), (StatusCode::OK, &json!(e)));
+    assert_ne!(e, outro);
 }
 
 #[tokio::test]

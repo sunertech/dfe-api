@@ -149,11 +149,11 @@ POST /v1/clientes/1/enderecos
   "logradouro": "Rua D",
   "numero": "5",
   "bairro": "Centro",
-  "municipio_codigo": 4118402
+  "municipio": "Paranavaí"
 }
 ```
 
-Campos: `logradouro`, `numero`, `bairro` e `municipio_codigo` são obrigatórios; `complemento`, `cep`, `principal` e `pais_codigo` (padrão `1058`, Brasil) são opcionais.
+Campos: `logradouro`, `numero`, `bairro` e `municipio` (o nome, com ou sem acento) são obrigatórios; `uf`, `complemento`, `cep`, `principal` e `pais_codigo` (padrão `1058`, Brasil) são opcionais. Sem `uf`, vale a do CEP; sem os dois, a API só pede a `uf` quando o nome existe em mais de um estado. A resposta traz também o `municipio_codigo` (do IBGE).
 
 Outras rotas: `GET /v1/clientes/{id}/enderecos`, `PATCH` e `DELETE /v1/clientes/{id}/enderecos/{endereco_id}`.
 
@@ -189,7 +189,7 @@ Já vêm preenchidas; só consulta.
 
 | Rota | Filtros |
 |---|---|
-| `GET /v1/municipios` | `uf`, `busca` |
+| `GET /v1/municipios` (para autocompletar; os cadastros pedem só o nome) | `uf`, `busca` |
 | `GET /v1/ufs`, `GET /v1/paises`, `GET /v1/cfops` | `busca` |
 | `GET /v1/ncms` | `busca`, `data` |
 | `GET /v1/ncms/{codigo}` | |

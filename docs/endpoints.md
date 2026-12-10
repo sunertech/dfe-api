@@ -54,7 +54,7 @@
 | Método | Rota | Descrição |
 |---|---|---|
 | GET | `/v1/emitentes` | Lista |
-| POST | `/v1/emitentes` | Cria (documento, IE, regime, endereço com `municipio_codigo`, ambiente) |
+| POST | `/v1/emitentes` | Cria (documento, IE, regime, endereço, ambiente). `municipio` é o nome, sem diferenciar acento, caixa, hífen ou apóstrofo; a UF é a do campo `uf` (opcional) ou a do CEP. A resposta traz `municipio`, `uf` e `municipio_codigo` (só de leitura). Vale também para os endereços de cliente, do destinatário e do tomador, em que o CEP é opcional: sem CEP e sem `uf`, o nome vale se só existir numa UF |
 | GET | `/v1/emitentes/{id}` | Detalhe (sem segredos; `csc_configurado: true/false`) |
 | PATCH | `/v1/emitentes/{id}` | Altera (trocar ambiente invalida o `Contexto` em memória) |
 | PUT | `/v1/emitentes/{id}/csc` | `{ambiente, id, csc}` (somente escrita) → `204` |
@@ -73,7 +73,7 @@
 
 | Método | Rota | Descrição |
 |---|---|---|
-| GET / POST | `/v1/caixas` | Lista / cria (`emitente_id`, `serie_nfce_id`, `serie_nfe_id`, `cupom_colunas`, `cupom_colunas_condensado`) |
+| GET / POST | `/v1/caixas` | Lista / cria (`emitente_id?` = o único ativo, `serie_nfce_id`, `serie_nfe_id`, `cupom_colunas`, `cupom_colunas_condensado`) |
 | GET / PATCH / DELETE | `/v1/caixas/{id}` | Detalhe / altera / desativa |
 
 Não há rotas de impressora: a API não imprime e não gera ESC/POS. Cada PDV traduz as **linhas formatadas** do cupom (§9) para a sua impressora; o caixa só guarda a largura (colunas) usada para compor as linhas.
@@ -103,7 +103,7 @@ CRUD padrão para cada recurso: `GET /v1/{recurso}?busca=&arquivados=&pagina=`, 
 | POST | `/v1/tabelas/{tabela}/importar` | `multipart`: um ou mais `arquivo` e, opcionais, `versao`, `fonte` e `uf`. `tabela` ∈ `ufs`, `municipios`, `paises`, `cfops`, `ncms` (JSON oficial do Siscomex), `webservices`, `ibpt` (CSV oficial, um por UF; UF pelo nome `TabelaIBPTax{UF}…` ou pelo campo `uf`), `cclass_trib`, `aliquotas_ibscbs`, `servicos_nacionais`; formatos em `dados/ORIGEM.md`. Limite de 128 MB. Transacional (no IBPT, só as UFs enviadas); limpa o cache do `Provedor`. Resposta: `{tabela, versao, fonte, importados, registros}`. `400` com `erros[].campo` = `arquivo:linha`; `404` tabela desconhecida; `409` código em uso que sumiria |
 | POST | `/v1/tabelas/atualizar` | `multipart`: `arquivo` = banco de referência (`.db`, gerado por `preparar-banco`). Limite de 512 MB. Troca só as tabelas com versão diferente, numa transação; limpa o cache. Resposta: lista `{tabela, versao_anterior, versao, registros}` (vazia = nada a fazer). `400` pacote danificado ou de versão mais nova do binário; `409` código em uso que sumiria |
 | GET | `/v1/ufs` | Como as demais listas abaixo, paginada (§1) |
-| GET | `/v1/municipios` | `?uf=SP&busca=campinas` |
+| GET | `/v1/municipios` | `?uf=SP&busca=campinas` (para autocompletar: os cadastros recebem o nome) |
 | GET | `/v1/paises` | `?busca=` |
 | GET | `/v1/cfops` | `?busca=` |
 | GET | `/v1/ncms` | `?busca=&data=`: busca em `ncms` (código ou descrição completa, sem acento); só NCMs vigentes na data (padrão: hoje) |
@@ -295,7 +295,7 @@ POST /v1/nfe
 
 | Campo | Padrão |
 |---|---|
-| `cliente_id` + `endereco_id?` **ou** `destinatario` | Obrigatório um dos dois. `destinatario`: `{documento, nome, indicador_ie?, ie?, im?, suframa?, email?, telefone?, endereco: {logradouro, numero, complemento?, bairro, municipio_codigo, cep?}}` |
+| `cliente_id` + `endereco_id?` **ou** `destinatario` | Obrigatório um dos dois. `destinatario`: `{documento, nome, indicador_ie?, ie?, im?, suframa?, email?, telefone?, endereco: {logradouro, numero, complemento?, bairro, municipio, uf?, cep?}}` |
 | `itens` | Como na NFC-e avulsa (§14.2). O CFOP é o do perfil, interno ou interestadual conforme a UF de destino, ou o `cfop` do item |
 | `pagamentos` | Como na NFC-e avulsa; nenhum = "sem pagamento" (90) |
 | `natureza` | `VENDA` (`DEVOLUCAO` na devolução) |
